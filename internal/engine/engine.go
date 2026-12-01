@@ -65,6 +65,7 @@ type Engine struct {
 	now         func() time.Time
 
 	mu           sync.Mutex
+	rulesMu      sync.Mutex
 	vmsByPath    map[string]VMInfo
 	vms          []VMInfo
 	tailer       *LogTailer
@@ -350,6 +351,8 @@ func (e *Engine) collectAllowedRules(ctx context.Context) (bool, error) {
 	if e.ruleManager == nil {
 		return false, nil
 	}
+	e.rulesMu.Lock()
+	defer e.rulesMu.Unlock()
 
 	e.mu.Lock()
 	vms := append([]VMInfo(nil), e.vms...)

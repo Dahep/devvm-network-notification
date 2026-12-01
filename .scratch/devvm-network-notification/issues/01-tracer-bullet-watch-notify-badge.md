@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Omarchy plugin manifest declares both `service` and `bar-widget` kinds and passes `omarchy plugin validate` with zero errors.
 - [ ] Go sidecar discovers local `devvm` instances, watches `allowlist`-tier VMs from EOF, and ignores non-`allowlist` VMs by default.

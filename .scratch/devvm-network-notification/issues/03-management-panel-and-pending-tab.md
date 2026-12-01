@@ -4,7 +4,7 @@
 
 **Blocked by:** 02: Notification Allow & Mute actions, state persistence, and external-allow auto-clear
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Clicking the bar widget opens and closes a `KeyboardPanel` with four tabs: **Pending**, **VMs**, **Muted**, and **Allowed** (with clean placeholder states for tabs not yet populated).
 - [ ] The **Pending** tab displays each unacted Pending Request with VM name, Target, hit count, last-seen time, and working **Allow** and **Mute** buttons.
