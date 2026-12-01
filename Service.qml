@@ -36,6 +36,10 @@ Item {
     return root.sendCommand({ cmd: "mute", vm: vm, target: target })
   }
 
+  function unmuteRequest(vm, target) {
+    return root.sendCommand({ cmd: "unmute", vm: vm, target: target })
+  }
+
   function handleSnapshotLine(line) {
     var trimmed = line ? line.trim() : ""
     if (trimmed === "") return
@@ -62,6 +66,10 @@ Item {
 
     function mute(vm: string, target: string): string {
       return root.muteRequest(vm, target) ? "ok" : "error: sidecar not running"
+    }
+
+    function unmute(vm: string, target: string): string {
+      return root.unmuteRequest(vm, target) ? "ok" : "error: sidecar not running"
     }
   }
 

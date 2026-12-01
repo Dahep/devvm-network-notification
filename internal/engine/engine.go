@@ -223,6 +223,8 @@ func (e *Engine) HandleCommandLine(ctx context.Context, line string) {
 		_ = e.Allow(ctx, cmd.VM, cmd.Target)
 	case "mute":
 		e.Mute(cmd.VM, cmd.Target)
+	case "unmute":
+		e.Unmute(cmd.VM, cmd.Target)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown stdin command: %q\n", cmd.Cmd)
 	}
