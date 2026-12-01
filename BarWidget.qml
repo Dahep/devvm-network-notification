@@ -61,6 +61,15 @@ BarWidget {
     root.activeTab = ((root.activeTab + delta) % count + count) % count
   }
 
+  function refreshAllowedIfVisible() {
+    if (root.opened && root.activeTab === 3 && root.netService && typeof root.netService.refreshAllowedRules === "function") {
+      root.netService.refreshAllowedRules()
+    }
+  }
+
+  onActiveTabChanged: refreshAllowedIfVisible()
+  onOpenedChanged: refreshAllowedIfVisible()
+
   visible: true
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
@@ -220,6 +229,7 @@ BarWidget {
               width: parent.width
               netService: root.netService
               strings: strings
+              allowedRules: root.netService && Array.isArray(root.netService.allowedRules) ? root.netService.allowedRules : []
               foreground: root.popupForeground
               fontFamily: root.contentFontFamily
             }

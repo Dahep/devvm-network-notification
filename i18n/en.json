@@ -20,6 +20,8 @@
   "muted.empty.title": "No muted targets",
   "muted.empty.body": "Muted targets from watched VMs will appear here.",
   "muted.unmute": "Unmute",
-  "tab.placeholder.vms": "Watched VMs will be managed here.",
-  "tab.placeholder.allowed": "Allowed rules will be managed here."
+  "allowed.empty.title": "No custom allowed rules",
+  "allowed.empty.body": "Per-VM rules you allow will appear here.",
+  "allowed.remove": "Remove",
+  "tab.placeholder.vms": "Watched VMs will be managed here."
 }

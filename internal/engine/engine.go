@@ -22,6 +22,13 @@ func WithAllower(a Allower) EngineOption {
 	}
 }
 
+// WithAllowedRuleManager sets the AllowedRuleManager used to list and remove per-VM Allowed Rules.
+func WithAllowedRuleManager(m AllowedRuleManager) EngineOption {
+	return func(e *Engine) {
+		e.ruleManager = m
+	}
+}
+
 // WithStateStore sets the StateStore used for atomic persistence.
 func WithStateStore(s StateStore) EngineOption {
 	return func(e *Engine) {
@@ -47,36 +54,39 @@ type stdinCommand struct {
 // Engine coordinates VM discovery, log tailing, PendingRequest coalescing,
 // desktop notifications, action handling, state persistence, and NDJSON snapshot emission.
 type Engine struct {
-	discoverer VMDiscoverer
-	notifier   Notifier
-	allower    Allower
-	stateStore StateStore
-	out        io.Writer
-	now        func() time.Time
+	discoverer  VMDiscoverer
+	notifier    Notifier
+	allower     Allower
+	ruleManager AllowedRuleManager
+	stateStore  StateStore
+	out         io.Writer
+	now         func() time.Time
 
-	mu         sync.Mutex
-	vmsByPath  map[string]VMInfo
-	vms        []VMInfo
-	tailer     *LogTailer
-	pending    map[string]*PendingRequest
-	muted      map[string]MutedEntry
-	ignoredVMs map[string]bool
-	lastEmitOk bool
+	mu           sync.Mutex
+	vmsByPath    map[string]VMInfo
+	vms          []VMInfo
+	tailer       *LogTailer
+	pending      map[string]*PendingRequest
+	muted        map[string]MutedEntry
+	ignoredVMs   map[string]bool
+	allowedRules []AllowedRule
+	lastEmitOk   bool
 }
 
 // NewEngine constructs an Engine with injected discovery, notification, and snapshot output.
 func NewEngine(discoverer VMDiscoverer, notifier Notifier, out io.Writer, opts ...EngineOption) *Engine {
 	e := &Engine{
-		discoverer: discoverer,
-		notifier:   notifier,
-		allower:    NewDevvmAllower(nil),
-		out:        out,
-		now:        time.Now,
-		vmsByPath:  make(map[string]VMInfo),
-		tailer:     NewLogTailer(),
-		pending:    make(map[string]*PendingRequest),
-		muted:      make(map[string]MutedEntry),
-		ignoredVMs: make(map[string]bool),
+		discoverer:  discoverer,
+		notifier:    notifier,
+		allower:     NewDevvmAllower(nil),
+		ruleManager: NewDevvmRuleManager(nil),
+		out:         out,
+		now:         time.Now,
+		vmsByPath:   make(map[string]VMInfo),
+		tailer:      NewLogTailer(),
+		pending:     make(map[string]*PendingRequest),
+		muted:       make(map[string]MutedEntry),
+		ignoredVMs:  make(map[string]bool),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -225,6 +235,10 @@ func (e *Engine) HandleCommandLine(ctx context.Context, line string) {
 		e.Mute(cmd.VM, cmd.Target)
 	case "unmute":
 		e.Unmute(cmd.VM, cmd.Target)
+	case "remove_allowed":
+		_ = e.RemoveAllowedRule(ctx, cmd.VM, cmd.Target)
+	case "refresh_allowed":
+		_ = e.RefreshAllowedRules(ctx)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown stdin command: %q\n", cmd.Cmd)
 	}
@@ -268,11 +282,119 @@ func (e *Engine) Allow(ctx context.Context, vmName, target string) error {
 	}
 
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	delete(e.pending, key)
 	e.persistLocked()
+	e.mu.Unlock()
+
+	if e.ruleManager != nil {
+		_ = e.collectAllowedRules(ctx)
+	}
+
+	e.mu.Lock()
 	e.emitSnapshotLocked()
+	e.mu.Unlock()
 	return nil
+}
+
+// RefreshAllowedRules queries per-VM custom Allowed Rules across all discovered VMs and emits a snapshot.
+func (e *Engine) RefreshAllowedRules(ctx context.Context) error {
+	err := e.collectAllowedRules(ctx)
+	e.mu.Lock()
+	e.emitSnapshotLocked()
+	e.mu.Unlock()
+	return err
+}
+
+func (e *Engine) collectAllowedRules(ctx context.Context) error {
+	if e.ruleManager == nil {
+		return nil
+	}
+
+	e.mu.Lock()
+	vms := append([]VMInfo(nil), e.vms...)
+	prevByVM := make(map[string][]AllowedRule)
+	for _, r := range e.allowedRules {
+		prevByVM[r.VMName] = append(prevByVM[r.VMName], r)
+	}
+	e.mu.Unlock()
+
+	var firstErr error
+	var collected []AllowedRule
+	for _, vm := range vms {
+		displayName := vm.DisplayName
+		if displayName == "" {
+			displayName = vm.Name
+		}
+		targets, err := e.ruleManager.ListAllowedRules(ctx, vm)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			collected = append(collected, prevByVM[vm.Name]...)
+			continue
+		}
+		for _, target := range targets {
+			collected = append(collected, AllowedRule{
+				Key:           vm.Name + "\x00" + target,
+				VMName:        vm.Name,
+				VMDisplayName: displayName,
+				Target:        target,
+			})
+		}
+	}
+
+	sort.Slice(collected, func(i, j int) bool {
+		if collected[i].VMDisplayName != collected[j].VMDisplayName {
+			return collected[i].VMDisplayName < collected[j].VMDisplayName
+		}
+		if collected[i].VMName != collected[j].VMName {
+			return collected[i].VMName < collected[j].VMName
+		}
+		return collected[i].Target < collected[j].Target
+	})
+
+	e.mu.Lock()
+	e.allowedRules = collected
+	e.mu.Unlock()
+	return firstErr
+}
+
+// RemoveAllowedRule runs `devvm network rm <target> --no-input` in the VM's folder and refreshes Allowed Rules on success.
+// On failure, the rule stays visible and an error notification is sent.
+func (e *Engine) RemoveAllowedRule(ctx context.Context, vmName, target string) error {
+	vmName = strings.TrimSpace(vmName)
+	target = strings.TrimSpace(target)
+	if vmName == "" || target == "" {
+		return fmt.Errorf("remove_allowed requires vm and target")
+	}
+
+	e.mu.Lock()
+	vmDir, displayName := e.resolveVMDirLocked(vmName)
+	e.mu.Unlock()
+
+	if err := e.ruleManager.RemoveAllowedRule(ctx, vmDir, target); err != nil {
+		if e.notifier != nil {
+			title := fmt.Sprintf("Remove rule failed: %s", displayName)
+			body := fmt.Sprintf("Could not remove %s: %v", target, err)
+			_ = e.notifier.SendError(ctx, title, body)
+		}
+		return err
+	}
+
+	return e.RefreshAllowedRules(ctx)
+}
+
+func (e *Engine) resolveVMDirLocked(vmName string) (string, string) {
+	displayName := vmName
+	for _, vm := range e.vms {
+		if vm.Name == vmName {
+			if vm.DisplayName != "" {
+				displayName = vm.DisplayName
+			}
+			return vm.Folder, displayName
+		}
+	}
+	return "", displayName
 }
 
 // Mute adds (vmName, target) to the plugin-local mute list and clears any matching PendingRequest.
@@ -436,6 +558,9 @@ func (e *Engine) emitSnapshotLocked() {
 		})
 	}
 
+	allowed := make([]AllowedRule, len(e.allowedRules))
+	copy(allowed, e.allowedRules)
+
 	snap := Snapshot{
 		Type:            "snapshot",
 		PendingCount:    len(reqs),
@@ -443,6 +568,7 @@ func (e *Engine) emitSnapshotLocked() {
 		WatchedVMs:      vmViews,
 		Muted:           muted,
 		IgnoredVMs:      ignored,
+		AllowedRules:    allowed,
 	}
 	data, err := json.Marshal(snap)
 	if err != nil {
