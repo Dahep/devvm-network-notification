@@ -4,7 +4,6 @@
     "one": "DevVM Network: %1 pending request",
     "other": "DevVM Network: %1 pending requests"
   },
-  "panel.title": "DevVM Network",
   "tab.pending": "Pending",
   "tab.vms": "VMs",
   "tab.muted": "Muted",

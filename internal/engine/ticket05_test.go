@@ -39,7 +39,7 @@ func TestEngineUnmuteCommandAndReNotification(t *testing.T) {
 			return time.Date(2026, 12, 1, 4, 10, 0, 0, time.UTC)
 		}),
 	)
-	if err := eng.RefreshVMs(context.Background()); err != nil {
+	if err := eng.ReconcileVMs(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -131,7 +131,7 @@ func TestEngineUnmutePersistenceAcrossRestart(t *testing.T) {
 	notifier1 := &recordingNotifier{}
 	store1 := NewFileStateStore(statePath)
 	eng1 := NewEngine(disc, notifier1, &bytes.Buffer{}, WithStateStore(store1))
-	if err := eng1.RefreshVMs(context.Background()); err != nil {
+	if err := eng1.ReconcileVMs(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -144,7 +144,7 @@ func TestEngineUnmutePersistenceAcrossRestart(t *testing.T) {
 	var out2 bytes.Buffer
 	store2 := NewFileStateStore(statePath)
 	eng2 := NewEngine(disc, notifier2, &out2, WithStateStore(store2))
-	if err := eng2.RefreshVMs(context.Background()); err != nil {
+	if err := eng2.ReconcileVMs(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 

@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 )
+
+const defaultCommandTimeout = 15 * time.Second
 
 // DevvmAllower runs `devvm network allow` inside a specific VM's directory.
 type DevvmAllower struct {
@@ -21,9 +24,14 @@ func NewDevvmAllower(run DirCommandRunner) *DevvmAllower {
 	return &DevvmAllower{run: run}
 }
 
-func defaultDirCommandRunner(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+func runCommand(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, defaultCommandTimeout)
+	defer cancel()
+
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir = dir
+	if dir != "" {
+		cmd.Dir = dir
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		var exitErr *exec.ExitError
@@ -37,8 +45,19 @@ func defaultDirCommandRunner(ctx context.Context, dir, name string, args ...stri
 	return out, nil
 }
 
-// Allow adds target to the VM's per-VM allowlist using --no-input in vmDir.
-func (a *DevvmAllower) Allow(ctx context.Context, vmDir string, target string) error {
+func defaultDirCommandRunner(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+	return runCommand(ctx, dir, name, args...)
+}
+
+func wrapCmdOutputErr(out []byte, err error) error {
+	msg := strings.TrimSpace(string(out))
+	if msg != "" {
+		return fmt.Errorf("%w: %s", err, msg)
+	}
+	return err
+}
+
+func runDevvmNetworkTargetCmd(ctx context.Context, run DirCommandRunner, vmDir, subcmd, target string) error {
 	if strings.TrimSpace(vmDir) == "" {
 		return fmt.Errorf("missing VM directory for target %s", target)
 	}
@@ -49,13 +68,14 @@ func (a *DevvmAllower) Allow(ctx context.Context, vmDir string, target string) e
 	if strings.HasPrefix(target, "-") {
 		return fmt.Errorf("invalid target %q: must not start with '-'", target)
 	}
-	out, err := a.run(ctx, vmDir, "devvm", "network", "allow", target, "--no-input")
+	out, err := run(ctx, vmDir, "devvm", "network", subcmd, target, "--no-input")
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg != "" {
-			return fmt.Errorf("%w: %s", err, msg)
-		}
-		return err
+		return wrapCmdOutputErr(out, err)
 	}
 	return nil
+}
+
+// Allow adds target to the VM's per-VM allowlist using --no-input in vmDir.
+func (a *DevvmAllower) Allow(ctx context.Context, vmDir string, target string) error {
+	return runDevvmNetworkTargetCmd(ctx, a.run, vmDir, "allow", target)
 }

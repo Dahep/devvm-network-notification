@@ -90,37 +90,31 @@ func (t *LogTailer) ReadNewLines(path string) []string {
 		return nil
 	}
 
+	data, err := io.ReadAll(io.LimitReader(f, maxTailChunkBytes))
+	if err != nil || len(data) == 0 {
+		return nil
+	}
+	st.offset += int64(len(data))
+
+	buf := st.partial + string(data)
+	st.partial = ""
+
 	var lines []string
 	for {
-		data, err := io.ReadAll(io.LimitReader(f, maxTailChunkBytes))
-		if err != nil || len(data) == 0 {
+		idx := bytes.IndexByte([]byte(buf), '\n')
+		if idx < 0 {
+			if len(buf) > maxPartialLineBytes {
+				st.partial = ""
+			} else {
+				st.partial = buf
+			}
 			break
 		}
-		st.offset += int64(len(data))
-
-		buf := st.partial + string(data)
-		st.partial = ""
-
-		for {
-			idx := bytes.IndexByte([]byte(buf), '\n')
-			if idx < 0 {
-				if len(buf) > maxPartialLineBytes {
-					st.partial = ""
-				} else {
-					st.partial = buf
-				}
-				break
-			}
-			line := stringsTrimCR(buf[:idx])
-			if line != "" {
-				lines = append(lines, line)
-			}
-			buf = buf[idx+1:]
+		line := stringsTrimCR(buf[:idx])
+		if line != "" {
+			lines = append(lines, line)
 		}
-
-		if len(data) < maxTailChunkBytes {
-			break
-		}
+		buf = buf[idx+1:]
 	}
 	return lines
 }

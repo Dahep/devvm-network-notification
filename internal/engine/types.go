@@ -69,20 +69,12 @@ type VMView struct {
 	Ignored     bool   `json:"ignored"`
 }
 
-// WatchedVMView is the serialized view of a Watched VM in a Snapshot.
-type WatchedVMView struct {
-	Name        string `json:"name"`
-	DisplayName string `json:"displayName"`
-	Status      string `json:"status"`
-}
-
 // Snapshot is emitted as NDJSON on stdout whenever engine state changes or on startup.
 type Snapshot struct {
 	Type            string           `json:"type"`
 	PendingCount    int              `json:"pendingCount"`
 	PendingRequests []PendingRequest `json:"pendingRequests"`
 	VMs             []VMView         `json:"vms"`
-	WatchedVMs      []WatchedVMView  `json:"watchedVMs"`
 	Muted           []MutedEntry     `json:"muted"`
 	IgnoredVMs      []string         `json:"ignoredVms"`
 	AllowedRules    []AllowedRule    `json:"allowedRules"`

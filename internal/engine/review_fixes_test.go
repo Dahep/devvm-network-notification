@@ -454,3 +454,77 @@ func TestMarkupNeutralizationInAllowedRulesAndMute(t *testing.T) {
 		t.Fatalf("expected neutralized Muted entry, got %+v", snap.Muted)
 	}
 }
+
+func TestLogTailerCapsReadAtMaxTailChunkBytes(t *testing.T) {
+	tmp := t.TempDir()
+	logPath := filepath.Join(tmp, "network.jsonl")
+	if err := os.WriteFile(logPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	tailer := NewLogTailer()
+	if err := tailer.Attach(logPath); err != nil {
+		t.Fatal(err)
+	}
+
+	line := strings.Repeat("a", 1023) + "\n"
+	totalLines := (maxTailChunkBytes / len(line)) + 200
+	f, err := os.OpenFile(logPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range totalLines {
+		if _, err := f.WriteString(line); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+	}
+	f.Close()
+
+	first := tailer.ReadNewLines(logPath)
+	if len(first) == 0 || len(first) >= totalLines {
+		t.Fatalf("expected first ReadNewLines to cap at 1 MiB chunk (< %d lines), got %d", totalLines, len(first))
+	}
+	second := tailer.ReadNewLines(logPath)
+	if len(first)+len(second) != totalLines {
+		t.Fatalf("expected total %d lines across two reads, got %d + %d", totalLines, len(first), len(second))
+	}
+}
+
+type stubRuleManager struct {
+	removeErr error
+	listFn    func(vm VMInfo) ([]string, error)
+}
+
+func (s *stubRuleManager) ListAllowedRules(ctx context.Context, vm VMInfo) ([]string, error) {
+	return s.listFn(vm)
+}
+
+func (s *stubRuleManager) RemoveAllowedRule(ctx context.Context, vmDir string, target string) error {
+	return s.removeErr
+}
+
+func TestRemoveAllowedRuleSucceedsEvenIfUnrelatedVMListFails(t *testing.T) {
+	disc := &stubDiscoverer{
+		vms: []VMInfo{
+			{Name: "vm1", DisplayName: "vm1", Net: "allowlist", Folder: "/tmp/vm1"},
+			{Name: "vm2", DisplayName: "vm2", Net: "allowlist", Folder: "/tmp/vm2"},
+		},
+	}
+	rm := &stubRuleManager{
+		listFn: func(vm VMInfo) ([]string, error) {
+			if vm.Name == "vm2" {
+				return nil, errors.New("vm2 offline")
+			}
+			return nil, nil
+		},
+	}
+	var out bytes.Buffer
+	eng := NewEngine(disc, &stubNotifier{}, &out, WithAllowedRuleManager(rm))
+	if err := eng.ReconcileVMs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.RemoveAllowedRule(context.Background(), "vm1", "api.example.com"); err != nil {
+		t.Fatalf("expected RemoveAllowedRule to succeed despite unrelated ListAllowedRules error, got %v", err)
+	}
+}

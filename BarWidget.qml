@@ -139,42 +139,28 @@ BarWidget {
             width: parent.width
             spacing: Style.space(6)
 
-            Button {
-              text: root.effectivePendingCount > 0
-                ? strings.t("tab.pending") + " (" + Commons.I18n.formatNumber(root.effectivePendingCount) + ")"
-                : strings.t("tab.pending")
-              selected: root.activeTab === 0
-              foreground: root.popupForeground
-              fontFamily: root.contentFontFamily
-              fontSize: Style.font.bodySmall
-              onClicked: root.activeTab = 0
-            }
+            Repeater {
+              model: [
+                {
+                  index: 0,
+                  label: root.effectivePendingCount > 0
+                    ? strings.t("tab.pending") + " (" + Commons.I18n.formatNumber(root.effectivePendingCount) + ")"
+                    : strings.t("tab.pending")
+                },
+                { index: 1, label: strings.t("tab.vms") },
+                { index: 2, label: strings.t("tab.muted") },
+                { index: 3, label: strings.t("tab.allowed") }
+              ]
 
-            Button {
-              text: strings.t("tab.vms")
-              selected: root.activeTab === 1
-              foreground: root.popupForeground
-              fontFamily: root.contentFontFamily
-              fontSize: Style.font.bodySmall
-              onClicked: root.activeTab = 1
-            }
-
-            Button {
-              text: strings.t("tab.muted")
-              selected: root.activeTab === 2
-              foreground: root.popupForeground
-              fontFamily: root.contentFontFamily
-              fontSize: Style.font.bodySmall
-              onClicked: root.activeTab = 2
-            }
-
-            Button {
-              text: strings.t("tab.allowed")
-              selected: root.activeTab === 3
-              foreground: root.popupForeground
-              fontFamily: root.contentFontFamily
-              fontSize: Style.font.bodySmall
-              onClicked: root.activeTab = 3
+              Button {
+                required property var modelData
+                text: modelData.label
+                selected: root.activeTab === modelData.index
+                foreground: root.popupForeground
+                fontFamily: root.contentFontFamily
+                fontSize: Style.font.bodySmall
+                onClicked: root.activeTab = modelData.index
+              }
             }
           }
 

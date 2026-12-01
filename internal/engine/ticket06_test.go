@@ -168,7 +168,7 @@ func TestEngineRefreshAllowedRulesAndAutoRefreshAfterAllow(t *testing.T) {
 	var out bytes.Buffer
 
 	eng := NewEngine(disc, notifier, &out, WithAllower(allower), WithAllowedRuleManager(mgr))
-	if err := eng.RefreshVMs(context.Background()); err != nil {
+	if err := eng.ReconcileVMs(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -214,7 +214,7 @@ func TestEngineRemoveAllowedRuleSuccessAndFailure(t *testing.T) {
 	var out bytes.Buffer
 
 	eng := NewEngine(disc, notifier, &out, WithAllowedRuleManager(mgr))
-	if err := eng.RefreshVMs(context.Background()); err != nil {
+	if err := eng.ReconcileVMs(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if err := eng.RefreshAllowedRules(context.Background()); err != nil {

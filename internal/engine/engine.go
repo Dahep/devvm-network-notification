@@ -104,6 +104,16 @@ func NewEngine(discoverer VMDiscoverer, notifier Notifier, out io.Writer, opts .
 	return e
 }
 
+const tierAllowlist = "allowlist"
+
+func targetKey(vmName, target string) string {
+	return vmName + "\x00" + target
+}
+
+func (e *Engine) isWatchedVMLocked(vm VMInfo) bool {
+	return vm.Net == tierAllowlist && vm.LogPath != "" && !e.ignoredVMs[vm.Name]
+}
+
 func (e *Engine) loadState() error {
 	st, err := e.stateStore.Load()
 	if err != nil {
@@ -115,14 +125,14 @@ func (e *Engine) loadState() error {
 	for _, req := range st.PendingRequests {
 		r := req
 		if r.Key == "" {
-			r.Key = r.VMName + "\x00" + r.Target
+			r.Key = targetKey(r.VMName, r.Target)
 		}
 		e.pending[r.Key] = &r
 	}
 	for _, m := range st.Muted {
 		entry := m
 		if entry.Key == "" {
-			entry.Key = entry.VMName + "\x00" + entry.Target
+			entry.Key = targetKey(entry.VMName, entry.Target)
 		}
 		e.muted[entry.Key] = entry
 	}
@@ -132,11 +142,6 @@ func (e *Engine) loadState() error {
 		}
 	}
 	return nil
-}
-
-// RefreshVMs discovers VMs and reconciles active log tailers.
-func (e *Engine) RefreshVMs(ctx context.Context) error {
-	return e.ReconcileVMs(ctx)
 }
 
 // ReconcileVMs discovers all devvms, attaches tailers to non-ignored allowlist VMs,
@@ -165,7 +170,7 @@ func (e *Engine) ReconcileVMs(ctx context.Context) error {
 			changed = true
 		}
 
-		if vm.Net == "allowlist" && vm.LogPath != "" && !e.ignoredVMs[vm.Name] {
+		if e.isWatchedVMLocked(vm) {
 			newByPath[vm.LogPath] = vm
 			if _, wasWatched := e.vmsByPath[vm.LogPath]; !wasWatched {
 				changed = true
@@ -194,7 +199,7 @@ func (e *Engine) WatchedLogPaths() []string {
 	defer e.mu.Unlock()
 	paths := make([]string, 0, len(e.vmsByPath))
 	for _, vm := range e.vms {
-		if vm.Net == "allowlist" && vm.LogPath != "" && !e.ignoredVMs[vm.Name] {
+		if e.isWatchedVMLocked(vm) {
 			paths = append(paths, vm.LogPath)
 		}
 	}
@@ -204,11 +209,28 @@ func (e *Engine) WatchedLogPaths() []string {
 // PollOnce reads all newly appended log lines across Watched VMs and processes them.
 func (e *Engine) PollOnce(ctx context.Context) {
 	e.mu.Lock()
+	vms := slices.Clone(e.vms)
+	e.mu.Unlock()
+	e.processVMs(ctx, vms)
+}
+
+// ProcessPath reads newly appended lines for a specific log path (e.g., on fsnotify event).
+func (e *Engine) ProcessPath(ctx context.Context, path string) {
+	e.mu.Lock()
+	vm, ok := e.vmsByPath[path]
+	e.mu.Unlock()
+	if !ok {
+		return
+	}
+	e.processVMs(ctx, []VMInfo{vm})
+}
+
+func (e *Engine) processVMs(ctx context.Context, vms []VMInfo) {
+	e.mu.Lock()
 	var toNotify []PendingRequest
 	anyUpdated := false
-	for _, vm := range e.vms {
-		lines := e.tailer.ReadNewLines(vm.LogPath)
-		for _, line := range lines {
+	for _, vm := range vms {
+		for _, line := range e.tailer.ReadNewLines(vm.LogPath) {
 			updated, notifyReq := e.processLineLocked(vm, line)
 			if updated {
 				anyUpdated = true
@@ -216,34 +238,6 @@ func (e *Engine) PollOnce(ctx context.Context) {
 			if notifyReq != nil {
 				toNotify = append(toNotify, *notifyReq)
 			}
-		}
-	}
-	if anyUpdated {
-		e.persistLocked()
-		e.emitSnapshotLocked()
-	}
-	e.mu.Unlock()
-
-	e.sendNotifications(ctx, toNotify)
-}
-
-// ProcessPath reads newly appended lines for a specific log path (e.g., on fsnotify event).
-func (e *Engine) ProcessPath(ctx context.Context, path string) {
-	e.mu.Lock()
-	vm, ok := e.vmsByPath[path]
-	if !ok {
-		e.mu.Unlock()
-		return
-	}
-	var toNotify []PendingRequest
-	anyUpdated := false
-	for _, line := range e.tailer.ReadNewLines(path) {
-		updated, notifyReq := e.processLineLocked(vm, line)
-		if updated {
-			anyUpdated = true
-		}
-		if notifyReq != nil {
-			toNotify = append(toNotify, *notifyReq)
 		}
 	}
 	if anyUpdated {
@@ -294,18 +288,8 @@ func (e *Engine) Allow(ctx context.Context, vmName, target string) error {
 	}
 
 	e.mu.Lock()
-	var vmDir string
-	displayName := vmName
-	for _, vm := range e.vms {
-		if vm.Name == vmName {
-			vmDir = vm.Folder
-			if vm.DisplayName != "" {
-				displayName = vm.DisplayName
-			}
-			break
-		}
-	}
-	key := vmName + "\x00" + target
+	vmDir, displayName := e.resolveVMDirLocked(vmName)
+	key := targetKey(vmName, target)
 	if req, ok := e.pending[key]; ok && req.VMDisplayName != "" {
 		displayName = req.VMDisplayName
 	}
@@ -313,11 +297,7 @@ func (e *Engine) Allow(ctx context.Context, vmName, target string) error {
 
 	err := e.allower.Allow(ctx, vmDir, target)
 	if err != nil {
-		if e.notifier != nil {
-			title := fmt.Sprintf("Allow failed: %s", displayName)
-			body := fmt.Sprintf("Could not allow %s: %v", target, err)
-			_ = e.notifier.SendError(ctx, title, body)
-		}
+		e.notifyError(ctx, fmt.Sprintf("Allow failed: %s", displayName), fmt.Sprintf("Could not allow %s: %v", target, err))
 		return err
 	}
 
@@ -379,7 +359,7 @@ func (e *Engine) collectAllowedRules(ctx context.Context) (bool, error) {
 		}
 		for _, target := range targets {
 			collected = append(collected, AllowedRule{
-				Key:           vm.Name + "\x00" + target,
+				Key:           targetKey(vm.Name, target),
 				VMName:        vm.Name,
 				VMDisplayName: displayName,
 				Target:        target,
@@ -420,15 +400,20 @@ func (e *Engine) RemoveAllowedRule(ctx context.Context, vmName, target string) e
 	e.mu.Unlock()
 
 	if err := e.ruleManager.RemoveAllowedRule(ctx, vmDir, target); err != nil {
-		if e.notifier != nil {
-			title := fmt.Sprintf("Remove rule failed: %s", displayName)
-			body := fmt.Sprintf("Could not remove %s: %v", target, err)
-			_ = e.notifier.SendError(ctx, title, body)
-		}
+		e.notifyError(ctx, fmt.Sprintf("Remove rule failed: %s", displayName), fmt.Sprintf("Could not remove %s: %v", target, err))
 		return err
 	}
 
-	return e.RefreshAllowedRules(ctx)
+	if err := e.RefreshAllowedRules(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "refresh allowed rules: %v\n", err)
+	}
+	return nil
+}
+
+func (e *Engine) notifyError(ctx context.Context, title, body string) {
+	if e.notifier != nil {
+		_ = e.notifier.SendError(ctx, title, body)
+	}
 }
 
 func (e *Engine) resolveVMDirLocked(vmName string) (string, string) {
@@ -442,42 +427,6 @@ func (e *Engine) resolveVMDirLocked(vmName string) (string, string) {
 		}
 	}
 	return "", displayName
-}
-
-// Mute adds (vmName, target) to the plugin-local mute list and clears any matching PendingRequest.
-func (e *Engine) Mute(vmName, target string) {
-	vmName = NeutralizeMarkup(vmName)
-	target = NeutralizeMarkup(target)
-	if vmName == "" || target == "" {
-		return
-	}
-
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	key := vmName + "\x00" + target
-	displayName := vmName
-	if req, ok := e.pending[key]; ok && req.VMDisplayName != "" {
-		displayName = req.VMDisplayName
-	} else {
-		for _, vm := range e.vms {
-			if vm.Name == vmName && vm.DisplayName != "" {
-				displayName = vm.DisplayName
-				break
-			}
-		}
-	}
-
-	e.muted[key] = MutedEntry{
-		Key:           key,
-		VMName:        vmName,
-		VMDisplayName: displayName,
-		Target:        target,
-		MutedAt:       e.now().UTC().Format(time.RFC3339),
-	}
-	delete(e.pending, key)
-	e.persistLocked()
-	e.emitSnapshotLocked()
 }
 
 // SetVMIgnored marks or unmarks a VM as an Ignored VM, persists the state,
@@ -502,7 +451,7 @@ func (e *Engine) SetVMIgnored(vmName string, ignored bool) {
 	} else {
 		delete(e.ignoredVMs, vmName)
 		for _, vm := range e.vms {
-			if vm.Name == vmName && vm.Net == "allowlist" && vm.LogPath != "" {
+			if vm.Name == vmName && e.isWatchedVMLocked(vm) {
 				e.vmsByPath[vm.LogPath] = vm
 				_ = e.tailer.Attach(vm.LogPath)
 			}
@@ -534,7 +483,7 @@ func (e *Engine) processLineLocked(vm VMInfo, line string) (bool, *PendingReques
 	if target == "" {
 		return false, nil
 	}
-	key := vm.Name + "\x00" + target
+	key := targetKey(vm.Name, target)
 
 	switch ev.Event {
 	case "tunnel", "intercept", "forward":
@@ -653,23 +602,14 @@ func (e *Engine) emitSnapshotLocked() {
 	reqs, muted, ignored := e.snapshotDataLocked()
 
 	allVMs := make([]VMView, 0, len(e.vms))
-	watchedVMs := make([]WatchedVMView, 0, len(e.vms))
 	for _, vm := range e.vms {
-		isIgnored := e.ignoredVMs[vm.Name]
 		allVMs = append(allVMs, VMView{
 			Name:        vm.Name,
 			DisplayName: vm.DisplayName,
 			Net:         vm.Net,
 			Status:      vm.Status,
-			Ignored:     isIgnored,
+			Ignored:     e.ignoredVMs[vm.Name],
 		})
-		if vm.Net == "allowlist" && !isIgnored && vm.LogPath != "" {
-			watchedVMs = append(watchedVMs, WatchedVMView{
-				Name:        vm.Name,
-				DisplayName: vm.DisplayName,
-				Status:      vm.Status,
-			})
-		}
 	}
 
 	allowed := make([]AllowedRule, len(e.allowedRules))
@@ -680,7 +620,6 @@ func (e *Engine) emitSnapshotLocked() {
 		PendingCount:    len(reqs),
 		PendingRequests: reqs,
 		VMs:             allVMs,
-		WatchedVMs:      watchedVMs,
 		Muted:           muted,
 		IgnoredVMs:      ignored,
 		AllowedRules:    allowed,

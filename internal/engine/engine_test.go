@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -185,16 +186,37 @@ func TestOmarchyNotifierPassesArgvAndReplaceID(t *testing.T) {
 	if len(recorded) != 2 {
 		t.Fatalf("expected 2 command calls, got %d", len(recorded))
 	}
-	if recorded[0][0] != "omarchy-notification-send" {
-		t.Errorf("unexpected binary: %s", recorded[0][0])
+	want1 := []string{
+		"omarchy-notification-send",
+		"--app-name", "DevVM Network",
+		"-g", notificationGlyph,
+		"-u", "normal",
+		"-p",
+		"personal: api.example.com",
+		"Blocked 1 hit (last 2026-12-01T03:31:31Z)",
+		"--action", "Allow", "omarchy-shell", pluginID, "allow",
+		"--action", "Mute", "omarchy-shell", pluginID, "mute",
+		"--with", "devvm-personal-1", "api.example.com",
 	}
-	joined1 := strings.Join(recorded[0], " ")
-	if strings.Contains(joined1, " -r ") {
-		t.Errorf("first notification should not pass -r: %v", recorded[0])
+	if !slices.Equal(recorded[0], want1) {
+		t.Errorf("first notification argv mismatch:\n got: %q\nwant: %q", recorded[0], want1)
 	}
-	joined2 := strings.Join(recorded[1], " ")
-	if !strings.Contains(joined2, " -r 77 ") {
-		t.Errorf("second notification should pass -r 77: %v", recorded[1])
+
+	want2 := []string{
+		"omarchy-notification-send",
+		"--app-name", "DevVM Network",
+		"-g", notificationGlyph,
+		"-u", "normal",
+		"-p",
+		"-r", "77",
+		"personal: api.example.com",
+		"Blocked 3 hits (last 2026-12-01T03:32:00Z)",
+		"--action", "Allow", "omarchy-shell", pluginID, "allow",
+		"--action", "Mute", "omarchy-shell", pluginID, "mute",
+		"--with", "devvm-personal-1", "api.example.com",
+	}
+	if !slices.Equal(recorded[1], want2) {
+		t.Errorf("second notification argv mismatch:\n got: %q\nwant: %q", recorded[1], want2)
 	}
 }
 
@@ -216,8 +238,8 @@ func TestEngineCoalescingAndNDJSONSnapshot(t *testing.T) {
 	var out bytes.Buffer
 
 	eng := NewEngine(disc, notifier, &out)
-	if err := eng.RefreshVMs(context.Background()); err != nil {
-		t.Fatalf("RefreshVMs failed: %v", err)
+	if err := eng.ReconcileVMs(context.Background()); err != nil {
+		t.Fatalf("ReconcileVMs failed: %v", err)
 	}
 
 	// Poll once right after startup: should have 0 pending (old line ignored).

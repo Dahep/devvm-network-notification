@@ -11,7 +11,6 @@ Item {
   property int pendingCount: 0
   property var pendingRequests: []
   property var vms: []
-  property var watchedVMs: []
   property var muted: []
   property var ignoredVMs: []
   property var allowedRules: []
@@ -63,7 +62,6 @@ Item {
         root.pendingCount = typeof msg.pendingCount === "number" ? msg.pendingCount : 0
         root.pendingRequests = Array.isArray(msg.pendingRequests) ? msg.pendingRequests : []
         root.vms = Array.isArray(msg.vms) ? msg.vms : []
-        root.watchedVMs = Array.isArray(msg.watchedVMs) ? msg.watchedVMs : []
         root.muted = Array.isArray(msg.muted) ? msg.muted : []
         root.ignoredVMs = Array.isArray(msg.ignoredVms) ? msg.ignoredVMs : []
         root.allowedRules = Array.isArray(msg.allowedRules) ? msg.allowedRules : []

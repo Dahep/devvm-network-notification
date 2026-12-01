@@ -69,19 +69,20 @@ func TestOmarchyNotifierIncludesAllowAndMuteActions(t *testing.T) {
 	}
 
 	args := recorded[0]
-	joined := strings.Join(args, " ")
-	wantAllow := "--action Allow omarchy-shell io.github.dahep.devvm-network allow"
-	wantMute := "--action Mute omarchy-shell io.github.dahep.devvm-network mute"
-	wantWith := "--with devvm-personal-1 api.example.com"
-
-	if !strings.Contains(joined, wantAllow) {
-		t.Errorf("missing Allow action in argv: %v", args)
+	wantArgs := []string{
+		"omarchy-notification-send",
+		"--app-name", "DevVM Network",
+		"-g", notificationGlyph,
+		"-u", "normal",
+		"-p",
+		"personal: api.example.com",
+		"Blocked 1 hit (last 2026-12-01T03:31:31Z)",
+		"--action", "Allow", "omarchy-shell", pluginID, "allow",
+		"--action", "Mute", "omarchy-shell", pluginID, "mute",
+		"--with", "devvm-personal-1", "api.example.com",
 	}
-	if !strings.Contains(joined, wantMute) {
-		t.Errorf("missing Mute action in argv: %v", args)
-	}
-	if !strings.Contains(joined, wantWith) {
-		t.Errorf("missing --with args in argv: %v", args)
+	if !slices.Equal(args, wantArgs) {
+		t.Errorf("argv mismatch:\n got: %q\nwant: %q", args, wantArgs)
 	}
 
 	// Verify SendError neutralizes markup and uses normal urgency.
@@ -146,7 +147,7 @@ func TestEngineAllowSuccessAndFailure(t *testing.T) {
 	var out bytes.Buffer
 
 	eng := NewEngine(disc, notifier, &out, WithAllower(allower))
-	if err := eng.RefreshVMs(context.Background()); err != nil {
+	if err := eng.ReconcileVMs(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -210,7 +211,7 @@ func TestEngineMuteSuppressesWithoutDeny(t *testing.T) {
 	eng := NewEngine(disc, notifier, &out, WithAllower(allower), WithClock(func() time.Time {
 		return time.Date(2026, 12, 1, 4, 10, 0, 0, time.UTC)
 	}))
-	if err := eng.RefreshVMs(context.Background()); err != nil {
+	if err := eng.ReconcileVMs(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -280,7 +281,7 @@ func TestEnginePersistenceRoundTripWithoutRetoast(t *testing.T) {
 	notifier1 := &recordingNotifier{}
 	store1 := NewFileStateStore(statePath)
 	eng1 := NewEngine(disc, notifier1, &bytes.Buffer{}, WithStateStore(store1))
-	if err := eng1.RefreshVMs(context.Background()); err != nil {
+	if err := eng1.ReconcileVMs(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	f, err := os.OpenFile(logPath, os.O_APPEND|os.O_WRONLY, 0o600)
@@ -302,7 +303,7 @@ func TestEnginePersistenceRoundTripWithoutRetoast(t *testing.T) {
 	var out2 bytes.Buffer
 	store2 := NewFileStateStore(statePath)
 	eng2 := NewEngine(disc, notifier2, &out2, WithStateStore(store2))
-	if err := eng2.RefreshVMs(context.Background()); err != nil {
+	if err := eng2.ReconcileVMs(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -353,7 +354,7 @@ func TestEngineAutoClearsOnAllowedLogEvents(t *testing.T) {
 			notifier := &recordingNotifier{}
 			var out bytes.Buffer
 			eng := NewEngine(disc, notifier, &out)
-			if err := eng.RefreshVMs(context.Background()); err != nil {
+			if err := eng.ReconcileVMs(context.Background()); err != nil {
 				t.Fatal(err)
 			}
 
@@ -425,7 +426,7 @@ func TestDefaultStatePathAndIgnoredVMsPersistence(t *testing.T) {
 	notifier := &recordingNotifier{}
 	var out bytes.Buffer
 	eng := NewEngine(disc, notifier, &out, WithStateStore(store))
-	if err := eng.RefreshVMs(context.Background()); err != nil {
+	if err := eng.ReconcileVMs(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 

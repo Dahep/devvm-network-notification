@@ -43,14 +43,17 @@ func (n *OmarchyNotifier) Send(ctx context.Context, req PendingRequest) (uint32,
 		"-g", notificationGlyph,
 		"-u", "normal",
 		"-p",
-		"--action", "Allow", "omarchy-shell", pluginID, "allow",
-		"--action", "Mute", "omarchy-shell", pluginID, "mute",
-		"--with", req.VMName, req.Target,
 	}
 	if req.NotifyID > 0 {
 		args = append(args, "-r", strconv.FormatUint(uint64(req.NotifyID), 10))
 	}
-	args = append(args, headline, description)
+	args = append(args,
+		headline,
+		description,
+		"--action", "Allow", "omarchy-shell", pluginID, "allow",
+		"--action", "Mute", "omarchy-shell", pluginID, "mute",
+		"--with", req.VMName, req.Target,
+	)
 
 	out, err := n.run(ctx, "omarchy-notification-send", args...)
 	if err != nil {

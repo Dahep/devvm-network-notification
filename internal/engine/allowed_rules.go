@@ -40,36 +40,14 @@ func (m *DevvmRuleManager) ListAllowedRules(ctx context.Context, vm VMInfo) ([]s
 	}
 	out, err := m.run(ctx, vm.Folder, "devvm", "network", "--json", "--no-input")
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg != "" {
-			return nil, fmt.Errorf("%w: %s", err, msg)
-		}
-		return nil, err
+		return nil, wrapCmdOutputErr(out, err)
 	}
 	return ParseAllowedRules(out, vm)
 }
 
 // RemoveAllowedRule runs `devvm network rm <target> --no-input` in vmDir.
 func (m *DevvmRuleManager) RemoveAllowedRule(ctx context.Context, vmDir string, target string) error {
-	if strings.TrimSpace(vmDir) == "" {
-		return fmt.Errorf("missing VM directory for target %s", target)
-	}
-	target = strings.TrimSpace(target)
-	if target == "" {
-		return fmt.Errorf("missing target")
-	}
-	if strings.HasPrefix(target, "-") {
-		return fmt.Errorf("invalid target %q: must not start with '-'", target)
-	}
-	out, err := m.run(ctx, vmDir, "devvm", "network", "rm", target, "--no-input")
-	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg != "" {
-			return fmt.Errorf("%w: %s", err, msg)
-		}
-		return err
-	}
-	return nil
+	return runDevvmNetworkTargetCmd(ctx, m.run, vmDir, "rm", target)
 }
 
 // ParseAllowedRules extracts per-VM custom Allowed Rules from `devvm network --json` output,
