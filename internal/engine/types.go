@@ -15,6 +15,7 @@ type VMInfo struct {
 	DisplayName string `json:"displayName"`
 	Net         string `json:"net"`
 	Folder      string `json:"folder"`
+	StateDir    string `json:"stateDir,omitempty"`
 	LogPath     string `json:"logPath"`
 	Status      string `json:"status"`
 }
@@ -51,6 +52,14 @@ type MutedEntry struct {
 	MutedAt       string `json:"mutedAt"`
 }
 
+// AllowedRule represents a per-VM custom allowlist rule from a VM's devvm policy file.
+type AllowedRule struct {
+	Key           string `json:"key"`
+	VMName        string `json:"vmName"`
+	VMDisplayName string `json:"vmDisplayName"`
+	Target        string `json:"target"`
+}
+
 // WatchedVMView is the serialized view of a Watched VM in a Snapshot.
 type WatchedVMView struct {
 	Name        string `json:"name"`
@@ -66,6 +75,7 @@ type Snapshot struct {
 	WatchedVMs      []WatchedVMView  `json:"watchedVMs"`
 	Muted           []MutedEntry     `json:"muted"`
 	IgnoredVMs      []string         `json:"ignoredVms"`
+	AllowedRules    []AllowedRule    `json:"allowedRules"`
 }
 
 // PersistedState is the on-disk schema for plugin-local state.
@@ -90,6 +100,12 @@ type Notifier interface {
 // Allower adds a Target to a VM's per-VM devvm allowlist.
 type Allower interface {
 	Allow(ctx context.Context, vmDir string, target string) error
+}
+
+// AllowedRuleManager reads and removes per-VM custom Allowed Rules via devvm.
+type AllowedRuleManager interface {
+	ListAllowedRules(ctx context.Context, vm VMInfo) ([]string, error)
+	RemoveAllowedRule(ctx context.Context, vmDir string, target string) error
 }
 
 // StateStore loads and atomically persists plugin-local state.

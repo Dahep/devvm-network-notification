@@ -62,6 +62,9 @@ func main() {
 			fmt.Fprintf(os.Stderr, "refresh vms: %v\n", err)
 			return
 		}
+		if err := eng.RefreshAllowedRules(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "refresh allowed rules: %v\n", err)
+		}
 		for _, logPath := range eng.WatchedLogPaths() {
 			dir := filepath.Dir(logPath)
 			if !watchedDirs[dir] {

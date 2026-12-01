@@ -17,6 +17,9 @@
   },
   "pending.allow": "Allow",
   "pending.mute": "Mute",
+  "allowed.empty.title": "No custom allowed rules",
+  "allowed.empty.body": "Per-VM rules you allow will appear here.",
+  "allowed.remove": "Remove",
   "tab.placeholder.vms": "Watched VMs will be managed here.",
   "tab.placeholder.muted": "Muted targets will be managed here.",
   "tab.placeholder.allowed": "Allowed rules will be managed here."

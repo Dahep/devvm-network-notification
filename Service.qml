@@ -13,6 +13,7 @@ Item {
   property var watchedVMs: []
   property var muted: []
   property var ignoredVMs: []
+  property var allowedRules: []
   property bool sidecarRunning: sidecar.running
 
   readonly property string sidecarPath:
@@ -36,6 +37,14 @@ Item {
     return root.sendCommand({ cmd: "mute", vm: vm, target: target })
   }
 
+  function removeAllowedRule(vm, target) {
+    return root.sendCommand({ cmd: "remove_allowed", vm: vm, target: target })
+  }
+
+  function refreshAllowedRules() {
+    return root.sendCommand({ cmd: "refresh_allowed" })
+  }
+
   function handleSnapshotLine(line) {
     var trimmed = line ? line.trim() : ""
     if (trimmed === "") return
@@ -47,6 +56,7 @@ Item {
         root.watchedVMs = Array.isArray(msg.watchedVMs) ? msg.watchedVMs : []
         root.muted = Array.isArray(msg.muted) ? msg.muted : []
         root.ignoredVMs = Array.isArray(msg.ignoredVms) ? msg.ignoredVMs : []
+        root.allowedRules = Array.isArray(msg.allowedRules) ? msg.allowedRules : []
       }
     } catch (e) {
       console.warn("devvm-network: failed to parse sidecar snapshot:", e)

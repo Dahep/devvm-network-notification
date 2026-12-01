@@ -82,6 +82,7 @@ func (d *DevvmDiscoverer) Discover(ctx context.Context) ([]VMInfo, error) {
 			DisplayName: ResolveDisplayName(meta.alias, folder, item.Name),
 			Net:         item.Net,
 			Folder:      folder,
+			StateDir:    meta.stateDir,
 			LogPath:     logPath,
 			Status:      NeutralizeMarkup(item.Status),
 		})
@@ -90,9 +91,10 @@ func (d *DevvmDiscoverer) Discover(ctx context.Context) ([]VMInfo, error) {
 }
 
 type vmMeta struct {
-	alias   string
-	dir     string
-	logPath string
+	alias    string
+	dir      string
+	stateDir string
+	logPath  string
 }
 
 func (d *DevvmDiscoverer) loadVMMetadata() map[string]vmMeta {
@@ -115,9 +117,10 @@ func (d *DevvmDiscoverer) loadVMMetadata() map[string]vmMeta {
 			continue
 		}
 		out[parsed.Name] = vmMeta{
-			alias:   parsed.Alias,
-			dir:     parsed.Dir,
-			logPath: filepath.Join(vmDir, "logs", "network.jsonl"),
+			alias:    parsed.Alias,
+			dir:      parsed.Dir,
+			stateDir: vmDir,
+			logPath:  filepath.Join(vmDir, "logs", "network.jsonl"),
 		}
 	}
 	return out
