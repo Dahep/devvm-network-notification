@@ -128,17 +128,20 @@ func TestDevvmDiscovererFiltersAllowlistAndResolvesMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Discover failed: %v", err)
 	}
-	if len(vms) != 2 {
-		t.Fatalf("expected 2 allowlist VMs, got %d: %+v", len(vms), vms)
+	if len(vms) != 3 {
+		t.Fatalf("expected 3 VMs across tiers, got %d: %+v", len(vms), vms)
 	}
-	if vms[0].DisplayName != "personal" {
-		t.Errorf("expected displayName 'personal', got %q", vms[0].DisplayName)
+	if vms[0].DisplayName != "personal" || vms[0].Net != "allowlist" {
+		t.Errorf("expected allowlist VM 'personal', got %+v", vms[0])
 	}
 	if vms[0].LogPath != filepath.Join(vm1Dir, "logs", "network.jsonl") {
 		t.Errorf("unexpected LogPath: %q", vms[0].LogPath)
 	}
-	if strings.ContainsAny(vms[1].DisplayName, "<>") {
-		t.Errorf("expected neutralized displayName, got %q", vms[1].DisplayName)
+	if vms[1].Net != "open" || vms[1].DisplayName != "bridge" {
+		t.Errorf("expected open VM 'bridge', got %+v", vms[1])
+	}
+	if strings.ContainsAny(vms[2].DisplayName, "<>") {
+		t.Errorf("expected neutralized displayName, got %q", vms[2].DisplayName)
 	}
 }
 

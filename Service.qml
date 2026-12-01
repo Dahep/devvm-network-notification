@@ -10,6 +10,7 @@ Item {
 
   property int pendingCount: 0
   property var pendingRequests: []
+  property var vms: []
   property var watchedVMs: []
   property var muted: []
   property var ignoredVMs: []
@@ -49,6 +50,10 @@ Item {
     return root.sendCommand({ cmd: "refresh_allowed" })
   }
 
+  function setVmIgnored(vmName, ignored) {
+    return root.sendCommand({ cmd: "set_vm_ignored", vm: vmName, ignored: !!ignored })
+  }
+
   function handleSnapshotLine(line) {
     var trimmed = line ? line.trim() : ""
     if (trimmed === "") return
@@ -57,6 +62,7 @@ Item {
       if (msg && msg.type === "snapshot") {
         root.pendingCount = typeof msg.pendingCount === "number" ? msg.pendingCount : 0
         root.pendingRequests = Array.isArray(msg.pendingRequests) ? msg.pendingRequests : []
+        root.vms = Array.isArray(msg.vms) ? msg.vms : []
         root.watchedVMs = Array.isArray(msg.watchedVMs) ? msg.watchedVMs : []
         root.muted = Array.isArray(msg.muted) ? msg.muted : []
         root.ignoredVMs = Array.isArray(msg.ignoredVms) ? msg.ignoredVMs : []
@@ -80,6 +86,10 @@ Item {
 
     function unmute(vm: string, target: string): string {
       return root.unmuteRequest(vm, target) ? "ok" : "error: sidecar not running"
+    }
+
+    function setVmIgnored(vm: string, ignored: bool): string {
+      return root.setVmIgnored(vm, ignored) ? "ok" : "error: sidecar not running"
     }
   }
 

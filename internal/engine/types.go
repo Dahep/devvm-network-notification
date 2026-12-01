@@ -60,6 +60,15 @@ type AllowedRule struct {
 	Target        string `json:"target"`
 }
 
+// VMView is the serialized view of a discovered devvm in a Snapshot.
+type VMView struct {
+	Name        string `json:"name"`
+	DisplayName string `json:"displayName"`
+	Net         string `json:"net"`
+	Status      string `json:"status"`
+	Ignored     bool   `json:"ignored"`
+}
+
 // WatchedVMView is the serialized view of a Watched VM in a Snapshot.
 type WatchedVMView struct {
 	Name        string `json:"name"`
@@ -72,6 +81,7 @@ type Snapshot struct {
 	Type            string           `json:"type"`
 	PendingCount    int              `json:"pendingCount"`
 	PendingRequests []PendingRequest `json:"pendingRequests"`
+	VMs             []VMView         `json:"vms"`
 	WatchedVMs      []WatchedVMView  `json:"watchedVMs"`
 	Muted           []MutedEntry     `json:"muted"`
 	IgnoredVMs      []string         `json:"ignoredVms"`

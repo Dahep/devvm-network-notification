@@ -17,11 +17,17 @@
   },
   "pending.allow": "Allow",
   "pending.mute": "Mute",
+  "vms.empty.title": "No VMs found",
+  "vms.empty.body": "Local devvm instances will appear here.",
+  "vms.state.watched": "Watched",
+  "vms.state.ignored": "Ignored",
+  "vms.notAllowlist": "Not on allowlist tier",
+  "vms.action.watch": "Watch",
+  "vms.action.ignore": "Ignore",
   "muted.empty.title": "No muted targets",
   "muted.empty.body": "Muted targets from watched VMs will appear here.",
   "muted.unmute": "Unmute",
   "allowed.empty.title": "No custom allowed rules",
   "allowed.empty.body": "Per-VM rules you allow will appear here.",
-  "allowed.remove": "Remove",
-  "tab.placeholder.vms": "Watched VMs will be managed here."
+  "allowed.remove": "Remove"
 }
