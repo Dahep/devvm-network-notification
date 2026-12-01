@@ -76,7 +76,7 @@ func (d *DevvmDiscoverer) Discover(ctx context.Context) ([]VMInfo, error) {
 			Net:         NeutralizeMarkup(item.Net),
 			Folder:      folder,
 			StateDir:    meta.stateDir,
-			LogPath:     logPath,
+			LogPath:     meta.logPath,
 			Status:      NeutralizeMarkup(item.Status),
 		})
 	}
