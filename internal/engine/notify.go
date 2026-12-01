@@ -7,7 +7,10 @@ import (
 	"strings"
 )
 
-const notificationGlyph = "\uF099D"
+const (
+	notificationGlyph = "\uF099D"
+	pluginID          = "io.github.dahep.devvm-network"
+)
 
 // OmarchyNotifier sends desktop notifications using omarchy-notification-send.
 type OmarchyNotifier struct {
@@ -40,6 +43,9 @@ func (n *OmarchyNotifier) Send(ctx context.Context, req PendingRequest) (uint32,
 		"-g", notificationGlyph,
 		"-u", "normal",
 		"-p",
+		"--action", "Allow", "omarchy-shell", pluginID, "allow",
+		"--action", "Mute", "omarchy-shell", pluginID, "mute",
+		"--with", req.VMName, req.Target,
 	}
 	if req.NotifyID > 0 {
 		args = append(args, "-r", strconv.FormatUint(uint64(req.NotifyID), 10))
@@ -55,4 +61,19 @@ func (n *OmarchyNotifier) Send(ctx context.Context, req PendingRequest) (uint32,
 		return req.NotifyID, nil
 	}
 	return uint32(parsed), nil
+}
+
+// SendError sends an error notification with neutralized markup and normal urgency.
+func (n *OmarchyNotifier) SendError(ctx context.Context, title, body string) error {
+	args := []string{
+		"--app-name", "DevVM Network",
+		"-g", notificationGlyph,
+		"-u", "normal",
+		NeutralizeMarkup(title),
+		NeutralizeMarkup(body),
+	}
+	if _, err := n.run(ctx, "omarchy-notification-send", args...); err != nil {
+		return fmt.Errorf("omarchy-notification-send: %w", err)
+	}
+	return nil
 }

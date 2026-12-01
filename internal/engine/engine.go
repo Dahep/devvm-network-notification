@@ -3,36 +3,122 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"os"
 	"sort"
+	"strings"
 	"sync"
+	"time"
 )
 
+// EngineOption configures optional dependencies on Engine.
+type EngineOption func(*Engine)
+
+// WithAllower sets the Allower used to execute `devvm network allow`.
+func WithAllower(a Allower) EngineOption {
+	return func(e *Engine) {
+		e.allower = a
+	}
+}
+
+// WithStateStore sets the StateStore used for atomic persistence.
+func WithStateStore(s StateStore) EngineOption {
+	return func(e *Engine) {
+		e.stateStore = s
+	}
+}
+
+// WithClock overrides the clock used for timestamps (e.g. mutedAt).
+func WithClock(now func() time.Time) EngineOption {
+	return func(e *Engine) {
+		if now != nil {
+			e.now = now
+		}
+	}
+}
+
+type stdinCommand struct {
+	Cmd    string `json:"cmd"`
+	VM     string `json:"vm"`
+	Target string `json:"target"`
+}
+
 // Engine coordinates VM discovery, log tailing, PendingRequest coalescing,
-// desktop notifications, and NDJSON snapshot emission.
+// desktop notifications, action handling, state persistence, and NDJSON snapshot emission.
 type Engine struct {
 	discoverer VMDiscoverer
 	notifier   Notifier
+	allower    Allower
+	stateStore StateStore
 	out        io.Writer
+	now        func() time.Time
 
 	mu         sync.Mutex
 	vmsByPath  map[string]VMInfo
 	vms        []VMInfo
 	tailer     *LogTailer
 	pending    map[string]*PendingRequest
+	muted      map[string]MutedEntry
+	ignoredVMs map[string]bool
 	lastEmitOk bool
 }
 
 // NewEngine constructs an Engine with injected discovery, notification, and snapshot output.
-func NewEngine(discoverer VMDiscoverer, notifier Notifier, out io.Writer) *Engine {
-	return &Engine{
+func NewEngine(discoverer VMDiscoverer, notifier Notifier, out io.Writer, opts ...EngineOption) *Engine {
+	e := &Engine{
 		discoverer: discoverer,
 		notifier:   notifier,
+		allower:    NewDevvmAllower(nil),
 		out:        out,
+		now:        time.Now,
 		vmsByPath:  make(map[string]VMInfo),
 		tailer:     NewLogTailer(),
 		pending:    make(map[string]*PendingRequest),
+		muted:      make(map[string]MutedEntry),
+		ignoredVMs: make(map[string]bool),
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(e)
+		}
+	}
+	if e.stateStore != nil {
+		if err := e.loadState(); err != nil {
+			fmt.Fprintf(os.Stderr, "load state: %v\n", err)
+		}
+	}
+	return e
+}
+
+func (e *Engine) loadState() error {
+	st, err := e.stateStore.Load()
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	for _, req := range st.PendingRequests {
+		r := req
+		if r.Key == "" {
+			r.Key = r.VMName + "\x00" + r.Target
+		}
+		e.pending[r.Key] = &r
+	}
+	for _, m := range st.Muted {
+		entry := m
+		if entry.Key == "" {
+			entry.Key = entry.VMName + "\x00" + entry.Target
+		}
+		e.muted[entry.Key] = entry
+	}
+	for _, vmName := range st.IgnoredVMs {
+		if vmName != "" {
+			e.ignoredVMs[vmName] = true
+		}
+	}
+	return nil
 }
 
 // RefreshVMs discovers allowlist VMs, attaches tailers to new logs, and emits a snapshot if changed.
@@ -49,7 +135,7 @@ func (e *Engine) RefreshVMs(ctx context.Context) error {
 	changed := len(vms) != len(e.vms)
 	for _, vm := range vms {
 		newByPath[vm.LogPath] = vm
-		if old, ok := e.vmsByPath[vm.LogPath]; !ok || old.Status != vm.Status || old.DisplayName != vm.DisplayName {
+		if old, ok := e.vmsByPath[vm.LogPath]; !ok || old.Status != vm.Status || old.DisplayName != vm.DisplayName || old.Folder != vm.Folder {
 			changed = true
 		}
 		_ = e.tailer.Attach(vm.LogPath)
@@ -69,7 +155,7 @@ func (e *Engine) RefreshVMs(ctx context.Context) error {
 	return nil
 }
 
-// WatchedLogDirs returns the unique parent directories of all Watched VM logs.
+// WatchedLogPaths returns the log file paths of all Watched VMs.
 func (e *Engine) WatchedLogPaths() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -95,6 +181,7 @@ func (e *Engine) PollOnce(ctx context.Context) {
 		}
 	}
 	if anyUpdated {
+		e.persistLocked()
 		e.emitSnapshotLocked()
 	}
 }
@@ -115,8 +202,111 @@ func (e *Engine) ProcessPath(ctx context.Context, path string) {
 		}
 	}
 	if anyUpdated {
+		e.persistLocked()
 		e.emitSnapshotLocked()
 	}
+}
+
+// HandleCommandLine parses and executes a single NDJSON command from stdin.
+func (e *Engine) HandleCommandLine(ctx context.Context, line string) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return
+	}
+	var cmd stdinCommand
+	if err := json.Unmarshal([]byte(trimmed), &cmd); err != nil {
+		fmt.Fprintf(os.Stderr, "invalid stdin command: %v\n", err)
+		return
+	}
+	switch cmd.Cmd {
+	case "allow":
+		_ = e.Allow(ctx, cmd.VM, cmd.Target)
+	case "mute":
+		e.Mute(cmd.VM, cmd.Target)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown stdin command: %q\n", cmd.Cmd)
+	}
+}
+
+// Allow runs `devvm network allow <target> --no-input` in the VM's folder and clears its PendingRequest on success.
+// On failure, the PendingRequest is retained and an error notification is sent.
+func (e *Engine) Allow(ctx context.Context, vmName, target string) error {
+	vmName = strings.TrimSpace(vmName)
+	target = strings.TrimSpace(target)
+	if vmName == "" || target == "" {
+		return fmt.Errorf("allow requires vm and target")
+	}
+
+	e.mu.Lock()
+	var vmDir string
+	displayName := vmName
+	for _, vm := range e.vms {
+		if vm.Name == vmName {
+			vmDir = vm.Folder
+			if vm.DisplayName != "" {
+				displayName = vm.DisplayName
+			}
+			break
+		}
+	}
+	key := vmName + "\x00" + target
+	if req, ok := e.pending[key]; ok && req.VMDisplayName != "" {
+		displayName = req.VMDisplayName
+	}
+	e.mu.Unlock()
+
+	err := e.allower.Allow(ctx, vmDir, target)
+	if err != nil {
+		if e.notifier != nil {
+			title := fmt.Sprintf("Allow failed: %s", displayName)
+			body := fmt.Sprintf("Could not allow %s: %v", target, err)
+			_ = e.notifier.SendError(ctx, title, body)
+		}
+		return err
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.pending, key)
+	e.persistLocked()
+	e.emitSnapshotLocked()
+	return nil
+}
+
+// Mute adds (vmName, target) to the plugin-local mute list and clears any matching PendingRequest.
+func (e *Engine) Mute(vmName, target string) {
+	vmName = strings.TrimSpace(vmName)
+	target = strings.TrimSpace(target)
+	if vmName == "" || target == "" {
+		return
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	key := vmName + "\x00" + target
+	displayName := vmName
+	if req, ok := e.pending[key]; ok && req.VMDisplayName != "" {
+		displayName = req.VMDisplayName
+	} else {
+		for _, vm := range e.vms {
+			if vm.Name == vmName && vm.DisplayName != "" {
+				displayName = vm.DisplayName
+				break
+			}
+		}
+	}
+
+	e.muted[key] = MutedEntry{
+		Key:           key,
+		VMName:        vmName,
+		VMDisplayName: displayName,
+		Target:        target,
+		MutedAt:       e.now().UTC().Format(time.RFC3339),
+	}
+	delete(e.pending, key)
+	e.persistLocked()
+	e.emitSnapshotLocked()
 }
 
 // PendingCount returns the current number of unacted Pending Requests.
@@ -127,21 +317,37 @@ func (e *Engine) PendingCount() int {
 }
 
 func (e *Engine) processLineLocked(ctx context.Context, vm VMInfo, line string) bool {
+	if e.ignoredVMs[vm.Name] {
+		return false
+	}
+
 	var ev LogEvent
 	if err := json.Unmarshal([]byte(line), &ev); err != nil {
 		return false
 	}
-	if ev.Event != "blocked" {
-		return false
-	}
+
 	target := NormalizeTarget(NeutralizeMarkup(ev.Host), ev.Port)
 	if target == "" {
 		return false
 	}
-
 	key := vm.Name + "\x00" + target
-	ts := NeutralizeMarkup(ev.Time)
 
+	switch ev.Event {
+	case "tunnel", "intercept", "forward":
+		if _, exists := e.pending[key]; exists {
+			delete(e.pending, key)
+			return true
+		}
+		return false
+	case "blocked":
+		if _, isMuted := e.muted[key]; isMuted {
+			return false
+		}
+	default:
+		return false
+	}
+
+	ts := NeutralizeMarkup(ev.Time)
 	req, exists := e.pending[key]
 	if !exists {
 		req = &PendingRequest{
@@ -169,10 +375,7 @@ func (e *Engine) processLineLocked(ctx context.Context, vm VMInfo, line string) 
 	return true
 }
 
-func (e *Engine) emitSnapshotLocked() {
-	if e.out == nil {
-		return
-	}
+func (e *Engine) snapshotDataLocked() ([]PendingRequest, []MutedEntry, []string) {
 	reqs := make([]PendingRequest, 0, len(e.pending))
 	for _, req := range e.pending {
 		reqs = append(reqs, *req)
@@ -183,6 +386,44 @@ func (e *Engine) emitSnapshotLocked() {
 		}
 		return reqs[i].Key < reqs[j].Key
 	})
+
+	muted := make([]MutedEntry, 0, len(e.muted))
+	for _, m := range e.muted {
+		muted = append(muted, m)
+	}
+	sort.Slice(muted, func(i, j int) bool {
+		return muted[i].Key < muted[j].Key
+	})
+
+	ignored := make([]string, 0, len(e.ignoredVMs))
+	for vmName := range e.ignoredVMs {
+		ignored = append(ignored, vmName)
+	}
+	sort.Strings(ignored)
+
+	return reqs, muted, ignored
+}
+
+func (e *Engine) persistLocked() {
+	if e.stateStore == nil {
+		return
+	}
+	reqs, muted, ignored := e.snapshotDataLocked()
+	if err := e.stateStore.Save(PersistedState{
+		Version:         1,
+		PendingRequests: reqs,
+		Muted:           muted,
+		IgnoredVMs:      ignored,
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "persist state: %v\n", err)
+	}
+}
+
+func (e *Engine) emitSnapshotLocked() {
+	if e.out == nil {
+		return
+	}
+	reqs, muted, ignored := e.snapshotDataLocked()
 
 	vmViews := make([]WatchedVMView, 0, len(e.vms))
 	for _, vm := range e.vms {
@@ -198,6 +439,8 @@ func (e *Engine) emitSnapshotLocked() {
 		PendingCount:    len(reqs),
 		PendingRequests: reqs,
 		WatchedVMs:      vmViews,
+		Muted:           muted,
+		IgnoredVMs:      ignored,
 	}
 	data, err := json.Marshal(snap)
 	if err != nil {

@@ -11,12 +11,30 @@ Item {
   property int pendingCount: 0
   property var pendingRequests: []
   property var watchedVMs: []
+  property var muted: []
+  property var ignoredVMs: []
   property bool sidecarRunning: sidecar.running
 
   readonly property string sidecarPath:
     root.manifest && root.manifest.__sourceDir
       ? root.manifest.__sourceDir + "/bin/devvm-network-sidecar"
       : ""
+
+  function sendCommand(payload) {
+    if (!sidecar.running) {
+      return false
+    }
+    sidecar.write(JSON.stringify(payload) + "\n")
+    return true
+  }
+
+  function allowRequest(vm, target) {
+    return root.sendCommand({ cmd: "allow", vm: vm, target: target })
+  }
+
+  function muteRequest(vm, target) {
+    return root.sendCommand({ cmd: "mute", vm: vm, target: target })
+  }
 
   function handleSnapshotLine(line) {
     var trimmed = line ? line.trim() : ""
@@ -27,9 +45,23 @@ Item {
         root.pendingCount = typeof msg.pendingCount === "number" ? msg.pendingCount : 0
         root.pendingRequests = Array.isArray(msg.pendingRequests) ? msg.pendingRequests : []
         root.watchedVMs = Array.isArray(msg.watchedVMs) ? msg.watchedVMs : []
+        root.muted = Array.isArray(msg.muted) ? msg.muted : []
+        root.ignoredVMs = Array.isArray(msg.ignoredVms) ? msg.ignoredVMs : []
       }
     } catch (e) {
       console.warn("devvm-network: failed to parse sidecar snapshot:", e)
+    }
+  }
+
+  ShellIpc {
+    target: "io.github.dahep.devvm-network"
+
+    function allow(vm: string, target: string): string {
+      return root.allowRequest(vm, target) ? "ok" : "error: sidecar not running"
+    }
+
+    function mute(vm: string, target: string): string {
+      return root.muteRequest(vm, target) ? "ok" : "error: sidecar not running"
     }
   }
 
