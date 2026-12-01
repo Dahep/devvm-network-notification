@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -202,14 +203,17 @@ func (e *Engine) WatchedLogPaths() []string {
 // PollOnce reads all newly appended log lines across Watched VMs and processes them.
 func (e *Engine) PollOnce(ctx context.Context) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-
+	var toNotify []PendingRequest
 	anyUpdated := false
 	for _, vm := range e.vms {
 		lines := e.tailer.ReadNewLines(vm.LogPath)
 		for _, line := range lines {
-			if e.processLineLocked(ctx, vm, line) {
+			updated, notifyReq := e.processLineLocked(vm, line)
+			if updated {
 				anyUpdated = true
+			}
+			if notifyReq != nil {
+				toNotify = append(toNotify, *notifyReq)
 			}
 		}
 	}
@@ -217,27 +221,37 @@ func (e *Engine) PollOnce(ctx context.Context) {
 		e.persistLocked()
 		e.emitSnapshotLocked()
 	}
+	e.mu.Unlock()
+
+	e.sendNotifications(ctx, toNotify)
 }
 
 // ProcessPath reads newly appended lines for a specific log path (e.g., on fsnotify event).
 func (e *Engine) ProcessPath(ctx context.Context, path string) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-
 	vm, ok := e.vmsByPath[path]
 	if !ok {
+		e.mu.Unlock()
 		return
 	}
+	var toNotify []PendingRequest
 	anyUpdated := false
 	for _, line := range e.tailer.ReadNewLines(path) {
-		if e.processLineLocked(ctx, vm, line) {
+		updated, notifyReq := e.processLineLocked(vm, line)
+		if updated {
 			anyUpdated = true
+		}
+		if notifyReq != nil {
+			toNotify = append(toNotify, *notifyReq)
 		}
 	}
 	if anyUpdated {
 		e.persistLocked()
 		e.emitSnapshotLocked()
 	}
+	e.mu.Unlock()
+
+	e.sendNotifications(ctx, toNotify)
 }
 
 // HandleCommandLine parses and executes a single NDJSON command from stdin.
@@ -312,7 +326,7 @@ func (e *Engine) Allow(ctx context.Context, vmName, target string) error {
 	e.mu.Unlock()
 
 	if e.ruleManager != nil {
-		_ = e.collectAllowedRules(ctx)
+		_, _ = e.collectAllowedRules(ctx)
 	}
 
 	e.mu.Lock()
@@ -321,18 +335,20 @@ func (e *Engine) Allow(ctx context.Context, vmName, target string) error {
 	return nil
 }
 
-// RefreshAllowedRules queries per-VM custom Allowed Rules across all discovered VMs and emits a snapshot.
+// RefreshAllowedRules queries per-VM custom Allowed Rules across all discovered VMs and emits a snapshot if changed.
 func (e *Engine) RefreshAllowedRules(ctx context.Context) error {
-	err := e.collectAllowedRules(ctx)
-	e.mu.Lock()
-	e.emitSnapshotLocked()
-	e.mu.Unlock()
+	changed, err := e.collectAllowedRules(ctx)
+	if changed {
+		e.mu.Lock()
+		e.emitSnapshotLocked()
+		e.mu.Unlock()
+	}
 	return err
 }
 
-func (e *Engine) collectAllowedRules(ctx context.Context) error {
+func (e *Engine) collectAllowedRules(ctx context.Context) (bool, error) {
 	if e.ruleManager == nil {
-		return nil
+		return false, nil
 	}
 
 	e.mu.Lock()
@@ -379,9 +395,12 @@ func (e *Engine) collectAllowedRules(ctx context.Context) error {
 	})
 
 	e.mu.Lock()
-	e.allowedRules = collected
+	changed := !slices.Equal(e.allowedRules, collected)
+	if changed {
+		e.allowedRules = collected
+	}
 	e.mu.Unlock()
-	return firstErr
+	return changed, firstErr
 }
 
 // RemoveAllowedRule runs `devvm network rm <target> --no-input` in the VM's folder and refreshes Allowed Rules on success.
@@ -424,8 +443,8 @@ func (e *Engine) resolveVMDirLocked(vmName string) (string, string) {
 
 // Mute adds (vmName, target) to the plugin-local mute list and clears any matching PendingRequest.
 func (e *Engine) Mute(vmName, target string) {
-	vmName = strings.TrimSpace(vmName)
-	target = strings.TrimSpace(target)
+	vmName = NeutralizeMarkup(vmName)
+	target = NeutralizeMarkup(target)
 	if vmName == "" || target == "" {
 		return
 	}
@@ -498,19 +517,19 @@ func (e *Engine) PendingCount() int {
 	return len(e.pending)
 }
 
-func (e *Engine) processLineLocked(ctx context.Context, vm VMInfo, line string) bool {
+func (e *Engine) processLineLocked(vm VMInfo, line string) (bool, *PendingRequest) {
 	if e.ignoredVMs[vm.Name] {
-		return false
+		return false, nil
 	}
 
 	var ev LogEvent
 	if err := json.Unmarshal([]byte(line), &ev); err != nil {
-		return false
+		return false, nil
 	}
 
 	target := NormalizeTarget(NeutralizeMarkup(ev.Host), ev.Port)
 	if target == "" {
-		return false
+		return false, nil
 	}
 	key := vm.Name + "\x00" + target
 
@@ -518,15 +537,15 @@ func (e *Engine) processLineLocked(ctx context.Context, vm VMInfo, line string) 
 	case "tunnel", "intercept", "forward":
 		if _, exists := e.pending[key]; exists {
 			delete(e.pending, key)
-			return true
+			return true, nil
 		}
-		return false
+		return false, nil
 	case "blocked":
 		if _, isMuted := e.muted[key]; isMuted {
-			return false
+			return false, nil
 		}
 	default:
-		return false
+		return false, nil
 	}
 
 	ts := NeutralizeMarkup(ev.Time)
@@ -549,12 +568,35 @@ func (e *Engine) processLineLocked(ctx context.Context, vm VMInfo, line string) 
 		}
 	}
 
-	if e.notifier != nil {
-		if id, err := e.notifier.Send(ctx, *req); err == nil && id > 0 {
-			req.NotifyID = id
-		}
+	reqCopy := *req
+	return true, &reqCopy
+}
+
+func (e *Engine) sendNotifications(ctx context.Context, toNotify []PendingRequest) {
+	if e.notifier == nil || len(toNotify) == 0 {
+		return
 	}
-	return true
+	latestIDs := make(map[string]uint32)
+	for _, reqCopy := range toNotify {
+		if reqCopy.NotifyID == 0 {
+			if id, ok := latestIDs[reqCopy.Key]; ok {
+				reqCopy.NotifyID = id
+			}
+		}
+		notifyCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		id, err := e.notifier.Send(notifyCtx, reqCopy)
+		cancel()
+		if err != nil || id == 0 {
+			continue
+		}
+		latestIDs[reqCopy.Key] = id
+		e.mu.Lock()
+		if req, ok := e.pending[reqCopy.Key]; ok && req.NotifyID != id {
+			req.NotifyID = id
+			e.persistLocked()
+		}
+		e.mu.Unlock()
+	}
 }
 
 func (e *Engine) snapshotDataLocked() ([]PendingRequest, []MutedEntry, []string) {

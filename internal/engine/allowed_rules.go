@@ -54,8 +54,12 @@ func (m *DevvmRuleManager) RemoveAllowedRule(ctx context.Context, vmDir string, 
 	if strings.TrimSpace(vmDir) == "" {
 		return fmt.Errorf("missing VM directory for target %s", target)
 	}
-	if strings.TrimSpace(target) == "" {
+	target = strings.TrimSpace(target)
+	if target == "" {
 		return fmt.Errorf("missing target")
+	}
+	if strings.HasPrefix(target, "-") {
+		return fmt.Errorf("invalid target %q: must not start with '-'", target)
 	}
 	out, err := m.run(ctx, vmDir, "devvm", "network", "rm", target, "--no-input")
 	if err != nil {
@@ -86,7 +90,7 @@ func ParseAllowedRules(raw []byte, vm VMInfo) ([]string, error) {
 			continue
 		}
 		for _, r := range entry.Rules {
-			target := strings.TrimSpace(r)
+			target := NeutralizeMarkup(r)
 			if target == "" || seen[target] {
 				continue
 			}
@@ -114,5 +118,5 @@ func isPerVMPolicyFile(filePath string, vm VMInfo) bool {
 		expected := filepath.Clean(filepath.Join(filepath.Dir(filepath.Dir(vm.LogPath)), "policy"))
 		return cleanFile == expected
 	}
-	return filepath.Base(cleanFile) == "policy" && filepath.Base(filepath.Dir(filepath.Dir(cleanFile))) == "vms"
+	return false
 }

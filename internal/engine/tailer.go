@@ -7,6 +7,11 @@ import (
 	"syscall"
 )
 
+const (
+	maxTailChunkBytes   = 1 << 20 // 1 MiB
+	maxPartialLineBytes = 1 << 20 // 1 MiB
+)
+
 type tailState struct {
 	offset  int64
 	inode   uint64
@@ -84,27 +89,38 @@ func (t *LogTailer) ReadNewLines(path string) []string {
 	if _, err := f.Seek(st.offset, io.SeekStart); err != nil {
 		return nil
 	}
-	data, err := io.ReadAll(f)
-	if err != nil || len(data) == 0 {
-		return nil
-	}
-	st.offset += int64(len(data))
-
-	buf := st.partial + string(data)
-	st.partial = ""
 
 	var lines []string
 	for {
-		idx := bytes.IndexByte([]byte(buf), '\n')
-		if idx < 0 {
-			st.partial = buf
+		data, err := io.ReadAll(io.LimitReader(f, maxTailChunkBytes))
+		if err != nil || len(data) == 0 {
 			break
 		}
-		line := stringsTrimCR(buf[:idx])
-		if line != "" {
-			lines = append(lines, line)
+		st.offset += int64(len(data))
+
+		buf := st.partial + string(data)
+		st.partial = ""
+
+		for {
+			idx := bytes.IndexByte([]byte(buf), '\n')
+			if idx < 0 {
+				if len(buf) > maxPartialLineBytes {
+					st.partial = ""
+				} else {
+					st.partial = buf
+				}
+				break
+			}
+			line := stringsTrimCR(buf[:idx])
+			if line != "" {
+				lines = append(lines, line)
+			}
+			buf = buf[idx+1:]
 		}
-		buf = buf[idx+1:]
+
+		if len(data) < maxTailChunkBytes {
+			break
+		}
 	}
 	return lines
 }

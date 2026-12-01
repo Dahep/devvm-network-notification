@@ -120,7 +120,6 @@ BarWidget {
       content: PanelKeyCatcher {
         id: keyCatcher
         implicitHeight: panelColumn.implicitHeight
-        anchors.fill: parent
 
         onCloseRequested: root.close()
         onMoveRequested: function(dx, dy) {

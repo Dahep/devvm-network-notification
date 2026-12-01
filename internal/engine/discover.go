@@ -51,7 +51,7 @@ func defaultCommandRunner(ctx context.Context, name string, args ...string) ([]b
 
 // Discover lists all local devvms across all network tiers and resolves each VM's metadata and log path.
 func (d *DevvmDiscoverer) Discover(ctx context.Context) ([]VMInfo, error) {
-	raw, err := d.run(ctx, "devvm", "ls", "--json")
+	raw, err := d.run(ctx, "devvm", "ls", "--json", "--no-input")
 	if err != nil {
 		return nil, fmt.Errorf("devvm ls --json: %w", err)
 	}
@@ -64,15 +64,16 @@ func (d *DevvmDiscoverer) Discover(ctx context.Context) ([]VMInfo, error) {
 	metaByName := d.loadVMMetadata()
 	result := make([]VMInfo, 0, len(parsed.VMs))
 	for _, item := range parsed.VMs {
+		name := NeutralizeMarkup(item.Name)
 		meta := metaByName[item.Name]
 		folder := item.Folder
 		if folder == "" {
 			folder = meta.dir
 		}
 		result = append(result, VMInfo{
-			Name:        item.Name,
+			Name:        name,
 			Alias:       NeutralizeMarkup(meta.alias),
-			DisplayName: ResolveDisplayName(meta.alias, folder, item.Name),
+			DisplayName: ResolveDisplayName(meta.alias, folder, name),
 			Net:         NeutralizeMarkup(item.Net),
 			Folder:      folder,
 			StateDir:    meta.stateDir,

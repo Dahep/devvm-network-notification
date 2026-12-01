@@ -13,7 +13,7 @@ const maxDisplayLen = 256
 // or host:port for any other positive port.
 func NormalizeTarget(host string, port int) string {
 	h := strings.ToLower(strings.TrimSpace(host))
-	if h == "" {
+	if h == "" || strings.HasPrefix(h, "-") {
 		return ""
 	}
 	if port == 80 || port == 443 || port <= 0 {

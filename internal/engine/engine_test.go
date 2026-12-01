@@ -118,7 +118,7 @@ func TestDevvmDiscovererFiltersAllowlistAndResolvesMetadata(t *testing.T) {
 	}`
 
 	disc := NewDevvmDiscoverer(vmsDir, func(ctx context.Context, name string, args ...string) ([]byte, error) {
-		if name != "devvm" || len(args) != 2 || args[0] != "ls" || args[1] != "--json" {
+		if name != "devvm" || len(args) != 3 || args[0] != "ls" || args[1] != "--json" || args[2] != "--no-input" {
 			t.Fatalf("unexpected command: %s %v", name, args)
 		}
 		return []byte(lsJSON), nil

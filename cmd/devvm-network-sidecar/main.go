@@ -37,6 +37,7 @@ func main() {
 	eng := engine.NewEngine(discoverer, notifier, os.Stdout, engine.WithStateStore(store))
 
 	go func() {
+		defer cancel()
 		scanner := bufio.NewScanner(os.Stdin)
 		for scanner.Scan() {
 			if ctx.Err() != nil {
