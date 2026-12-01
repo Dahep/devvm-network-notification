@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"os"
@@ -24,9 +25,29 @@ func main() {
 	}
 	vmsDir := filepath.Join(home, ".local", "share", "devvm", "vms")
 
+	statePath, err := engine.DefaultStatePath()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resolve state path: %v\n", err)
+		os.Exit(1)
+	}
+	store := engine.NewFileStateStore(statePath)
+
 	discoverer := engine.NewDevvmDiscoverer(vmsDir, nil)
 	notifier := engine.NewOmarchyNotifier(nil)
-	eng := engine.NewEngine(discoverer, notifier, os.Stdout)
+	eng := engine.NewEngine(discoverer, notifier, os.Stdout, engine.WithStateStore(store))
+
+	go func() {
+		scanner := bufio.NewScanner(os.Stdin)
+		for scanner.Scan() {
+			if ctx.Err() != nil {
+				return
+			}
+			eng.HandleCommandLine(ctx, scanner.Text())
+		}
+		if err := scanner.Err(); err != nil && ctx.Err() == nil {
+			fmt.Fprintf(os.Stderr, "stdin reader: %v\n", err)
+		}
+	}()
 
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {

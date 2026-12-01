@@ -41,6 +41,10 @@ func (s *stubNotifier) Send(ctx context.Context, req PendingRequest) (uint32, er
 	return s.nextID, nil
 }
 
+func (s *stubNotifier) SendError(ctx context.Context, title, body string) error {
+	return nil
+}
+
 func TestNormalizeTarget(t *testing.T) {
 	cases := []struct {
 		host string

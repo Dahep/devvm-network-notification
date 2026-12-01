@@ -5,6 +5,9 @@ import "context"
 // CommandRunner executes an external command with explicit argv and returns stdout.
 type CommandRunner func(ctx context.Context, name string, args ...string) ([]byte, error)
 
+// DirCommandRunner executes an external command in a specific working directory.
+type DirCommandRunner func(ctx context.Context, dir string, name string, args ...string) ([]byte, error)
+
 // VMInfo describes a discovered devvm instance.
 type VMInfo struct {
 	Name        string `json:"name"`
@@ -39,6 +42,15 @@ type PendingRequest struct {
 	NotifyID      uint32 `json:"notifyId"`
 }
 
+// MutedEntry represents a plugin-local muted (Watched VM, Target) pair.
+type MutedEntry struct {
+	Key           string `json:"key"`
+	VMName        string `json:"vmName"`
+	VMDisplayName string `json:"vmDisplayName"`
+	Target        string `json:"target"`
+	MutedAt       string `json:"mutedAt"`
+}
+
 // WatchedVMView is the serialized view of a Watched VM in a Snapshot.
 type WatchedVMView struct {
 	Name        string `json:"name"`
@@ -52,6 +64,16 @@ type Snapshot struct {
 	PendingCount    int              `json:"pendingCount"`
 	PendingRequests []PendingRequest `json:"pendingRequests"`
 	WatchedVMs      []WatchedVMView  `json:"watchedVMs"`
+	Muted           []MutedEntry     `json:"muted"`
+	IgnoredVMs      []string         `json:"ignoredVms"`
+}
+
+// PersistedState is the on-disk schema for plugin-local state.
+type PersistedState struct {
+	Version         int              `json:"version"`
+	PendingRequests []PendingRequest `json:"pendingRequests"`
+	Muted           []MutedEntry     `json:"muted"`
+	IgnoredVMs      []string         `json:"ignoredVms"`
 }
 
 // VMDiscoverer discovers Watched VMs (allowlist-tier devvms).
@@ -62,4 +84,16 @@ type VMDiscoverer interface {
 // Notifier sends or updates a desktop notification for a PendingRequest.
 type Notifier interface {
 	Send(ctx context.Context, req PendingRequest) (uint32, error)
+	SendError(ctx context.Context, title, body string) error
+}
+
+// Allower adds a Target to a VM's per-VM devvm allowlist.
+type Allower interface {
+	Allow(ctx context.Context, vmDir string, target string) error
+}
+
+// StateStore loads and atomically persists plugin-local state.
+type StateStore interface {
+	Load() (PersistedState, error)
+	Save(state PersistedState) error
 }
