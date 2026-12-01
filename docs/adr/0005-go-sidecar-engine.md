@@ -1,0 +1,3 @@
+# Go sidecar engine with thin QML shell layer
+
+All domain logic, `devvm` discovery, `network.jsonl` tailing, state persistence, and `devvm` / notification command execution live in a Go binary supervised by `Service.qml` over newline-delimited JSON on stdin/stdout, while `Service.qml` and `BarWidget.qml` stay thin shell and UI layers. Most Omarchy plugins are pure QML/JS, but Go gives static typing, native filesystem watching across multiple VM log files (including log rotation and truncation without spawning per-VM `tail` processes), and a single `go test` seam for end-to-end behavior. `Service.qml`'s `IpcHandler` forwards notification action calls to the single Go sidecar over stdin, preserving single-writer state ownership.
