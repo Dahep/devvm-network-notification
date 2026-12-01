@@ -1,0 +1,7 @@
+{
+  "tooltip.empty": "DevVM Network: no pending requests",
+  "tooltip.pending": {
+    "one": "DevVM Network: %1 pending request",
+    "other": "DevVM Network: %1 pending requests"
+  }
+}
