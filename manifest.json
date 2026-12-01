@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.dahep.devvm-network",
+  "name": "DevVM Network",
+  "version": "0.1.0",
+  "author": "dahep",
+  "description": "Watch allowlist devvm network logs, notify on blocked requests, and show pending count in the bar",
+  "kinds": ["service", "bar-widget"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "DevVM Network",
+    "description": "Shows pending blocked outbound requests from allowlist devvms",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
