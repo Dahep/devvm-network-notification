@@ -16,10 +16,11 @@ Item {
   property var allowedRules: []
   property bool sidecarRunning: sidecar.running
 
-  readonly property string sidecarPath:
+  readonly property string localSidecarPath:
     root.manifest && root.manifest.__sourceDir
       ? root.manifest.__sourceDir + "/bin/devvm-network-sidecar"
       : ""
+  property string sidecarPath: ""
 
   function sendCommand(payload) {
     if (!sidecar.running) {
@@ -88,6 +89,27 @@ Item {
 
     function setVmIgnored(vm: string, ignored: bool): string {
       return root.setVmIgnored(vm, ignored) ? "ok" : "error: sidecar not running"
+    }
+  }
+
+  Process {
+    id: resolveSidecar
+    running: root.sidecarPath === "" && root.manifest !== null
+    command: [
+      "sh",
+      "-c",
+      "if [ -n \"$1\" ] && [ -x \"$1\" ]; then printf '%s\\n' \"$1\"; elif command -v devvm-network-sidecar >/dev/null 2>&1; then command -v devvm-network-sidecar; elif [ -x \"$HOME/.local/share/mise/shims/devvm-network-sidecar\" ]; then printf '%s\\n' \"$HOME/.local/share/mise/shims/devvm-network-sidecar\"; fi",
+      "sh",
+      root.localSidecarPath
+    ]
+
+    stdout: SplitParser {
+      onRead: function(line) {
+        var trimmed = line ? line.trim() : ""
+        if (trimmed !== "") {
+          root.sidecarPath = trimmed
+        }
+      }
     }
   }
 
