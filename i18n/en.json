@@ -3,5 +3,21 @@
   "tooltip.pending": {
     "one": "DevVM Network: %1 pending request",
     "other": "DevVM Network: %1 pending requests"
-  }
+  },
+  "panel.title": "DevVM Network",
+  "tab.pending": "Pending",
+  "tab.vms": "VMs",
+  "tab.muted": "Muted",
+  "tab.allowed": "Allowed",
+  "pending.empty.title": "No pending requests",
+  "pending.empty.body": "Blocked outbound requests from watched VMs will appear here.",
+  "pending.hits": {
+    "one": "%1 hit",
+    "other": "%1 hits"
+  },
+  "pending.allow": "Allow",
+  "pending.mute": "Mute",
+  "tab.placeholder.vms": "Watched VMs will be managed here.",
+  "tab.placeholder.muted": "Muted targets will be managed here.",
+  "tab.placeholder.allowed": "Allowed rules will be managed here."
 }
