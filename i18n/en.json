@@ -17,7 +17,9 @@
   },
   "pending.allow": "Allow",
   "pending.mute": "Mute",
+  "muted.empty.title": "No muted targets",
+  "muted.empty.body": "Muted targets from watched VMs will appear here.",
+  "muted.unmute": "Unmute",
   "tab.placeholder.vms": "Watched VMs will be managed here.",
-  "tab.placeholder.muted": "Muted targets will be managed here.",
   "tab.placeholder.allowed": "Allowed rules will be managed here."
 }
