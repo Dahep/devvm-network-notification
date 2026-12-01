@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: Tracer bullet — watch allowlist VMs, notify on Blocked Request, show bar badge
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Desktop notifications include clickable **Allow** and **Mute** actions wired through `omarchy-shell <pluginId> allow|mute <vm> <target>` into the QML service's `IpcHandler` and forwarded to the Go sidecar.
 - [ ] Executing **Allow** runs per-VM `devvm network allow <target> --no-input` in the target VM's directory (never `-g`) and removes the Pending Request upon success.

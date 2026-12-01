@@ -4,7 +4,7 @@
 
 **Blocked by:** 03: Management Panel shell & Pending tab
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] The **Muted** tab lists all muted `(VM, Target)` entries with VM display name, Target, and an **Unmute** button (and a localized empty state when none are muted).
 - [ ] Clicking **Unmute** routes through the QML service to the Go sidecar, removes the entry from the persisted mute list, and updates the Muted tab reactively.

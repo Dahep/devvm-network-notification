@@ -1,0 +1,32 @@
+{
+  "tooltip.empty": "DevVM Network: no pending requests",
+  "tooltip.pending": {
+    "one": "DevVM Network: %1 pending request",
+    "other": "DevVM Network: %1 pending requests"
+  },
+  "tab.pending": "Pending",
+  "tab.vms": "VMs",
+  "tab.muted": "Muted",
+  "tab.allowed": "Allowed",
+  "pending.empty.title": "No pending requests",
+  "pending.empty.body": "Blocked outbound requests from watched VMs will appear here.",
+  "pending.hits": {
+    "one": "%1 hit",
+    "other": "%1 hits"
+  },
+  "pending.allow": "Allow",
+  "pending.mute": "Mute",
+  "vms.empty.title": "No VMs found",
+  "vms.empty.body": "Local devvm instances will appear here.",
+  "vms.state.watched": "Watched",
+  "vms.state.ignored": "Ignored",
+  "vms.notAllowlist": "Not on allowlist tier",
+  "vms.action.watch": "Watch",
+  "vms.action.ignore": "Ignore",
+  "muted.empty.title": "No muted targets",
+  "muted.empty.body": "Muted targets from watched VMs will appear here.",
+  "muted.unmute": "Unmute",
+  "allowed.empty.title": "No custom allowed rules",
+  "allowed.empty.body": "Per-VM rules you allow will appear here.",
+  "allowed.remove": "Remove"
+}

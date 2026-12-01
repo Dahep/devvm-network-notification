@@ -4,7 +4,7 @@
 
 **Blocked by:** 03: Management Panel shell & Pending tab
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] The **VMs** tab lists all discovered VMs with their display name and network tier badge.
 - [ ] Each `allowlist`-tier VM has a Watch/Ignore toggle; toggling to **Ignored VM** persists the choice, stops watching that VM's log, and suppresses future notifications and Pending Requests from it.

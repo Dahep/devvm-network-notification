@@ -4,7 +4,7 @@
 
 **Blocked by:** 03: Management Panel shell & Pending tab
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Opening or refreshing the **Allowed** tab loads per-VM custom **Allowed Rules** from `devvm network --json` for each VM, showing only rules from the VM's own per-VM policy source and excluding built-in and shared-layer policies.
 - [ ] Each Allowed Rule row displays the VM name, rule Target, and a **Remove** button (with a localized empty state when no per-VM rules exist).
