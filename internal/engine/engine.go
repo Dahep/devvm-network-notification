@@ -39,9 +39,10 @@ func WithClock(now func() time.Time) EngineOption {
 }
 
 type stdinCommand struct {
-	Cmd    string `json:"cmd"`
-	VM     string `json:"vm"`
-	Target string `json:"target"`
+	Cmd     string `json:"cmd"`
+	VM      string `json:"vm"`
+	Target  string `json:"target"`
+	Ignored bool   `json:"ignored"`
 }
 
 // Engine coordinates VM discovery, log tailing, PendingRequest coalescing,
@@ -121,8 +122,14 @@ func (e *Engine) loadState() error {
 	return nil
 }
 
-// RefreshVMs discovers allowlist VMs, attaches tailers to new logs, and emits a snapshot if changed.
+// RefreshVMs discovers VMs and reconciles active log tailers.
 func (e *Engine) RefreshVMs(ctx context.Context) error {
+	return e.ReconcileVMs(ctx)
+}
+
+// ReconcileVMs discovers all devvms, attaches tailers to non-ignored allowlist VMs,
+// detaches removed/non-allowlist/ignored VMs, and emits a snapshot if changed.
+func (e *Engine) ReconcileVMs(ctx context.Context) error {
 	vms, err := e.discoverer.Discover(ctx)
 	if err != nil {
 		return err
@@ -131,14 +138,28 @@ func (e *Engine) RefreshVMs(ctx context.Context) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	oldByName := make(map[string]VMInfo, len(e.vms))
+	for _, vm := range e.vms {
+		oldByName[vm.Name] = vm
+	}
+
 	newByPath := make(map[string]VMInfo, len(vms))
 	changed := len(vms) != len(e.vms)
-	for _, vm := range vms {
-		newByPath[vm.LogPath] = vm
-		if old, ok := e.vmsByPath[vm.LogPath]; !ok || old.Status != vm.Status || old.DisplayName != vm.DisplayName || old.Folder != vm.Folder {
+	for i, vm := range vms {
+		old, ok := oldByName[vm.Name]
+		if !ok || old.Status != vm.Status || old.DisplayName != vm.DisplayName || old.Folder != vm.Folder || old.Net != vm.Net || old.LogPath != vm.LogPath {
+			changed = true
+		} else if i < len(e.vms) && e.vms[i].Name != vm.Name {
 			changed = true
 		}
-		_ = e.tailer.Attach(vm.LogPath)
+
+		if vm.Net == "allowlist" && vm.LogPath != "" && !e.ignoredVMs[vm.Name] {
+			newByPath[vm.LogPath] = vm
+			if _, wasWatched := e.vmsByPath[vm.LogPath]; !wasWatched {
+				changed = true
+			}
+			_ = e.tailer.Attach(vm.LogPath)
+		}
 	}
 	for oldPath := range e.vmsByPath {
 		if _, ok := newByPath[oldPath]; !ok {
@@ -155,13 +176,15 @@ func (e *Engine) RefreshVMs(ctx context.Context) error {
 	return nil
 }
 
-// WatchedLogPaths returns the log file paths of all Watched VMs.
+// WatchedLogPaths returns the log file paths of all actively Watched VMs.
 func (e *Engine) WatchedLogPaths() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	paths := make([]string, 0, len(e.vms))
+	paths := make([]string, 0, len(e.vmsByPath))
 	for _, vm := range e.vms {
-		paths = append(paths, vm.LogPath)
+		if vm.Net == "allowlist" && vm.LogPath != "" && !e.ignoredVMs[vm.Name] {
+			paths = append(paths, vm.LogPath)
+		}
 	}
 	return paths
 }
@@ -223,6 +246,8 @@ func (e *Engine) HandleCommandLine(ctx context.Context, line string) {
 		_ = e.Allow(ctx, cmd.VM, cmd.Target)
 	case "mute":
 		e.Mute(cmd.VM, cmd.Target)
+	case "set_vm_ignored", "setVmIgnored":
+		e.SetVMIgnored(cmd.VM, cmd.Ignored)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown stdin command: %q\n", cmd.Cmd)
 	}
@@ -305,6 +330,39 @@ func (e *Engine) Mute(vmName, target string) {
 		MutedAt:       e.now().UTC().Format(time.RFC3339),
 	}
 	delete(e.pending, key)
+	e.persistLocked()
+	e.emitSnapshotLocked()
+}
+
+// SetVMIgnored marks or unmarks a VM as an Ignored VM, persists the state,
+// detaches or resumes EOF log tailing, and emits an updated snapshot.
+func (e *Engine) SetVMIgnored(vmName string, ignored bool) {
+	vmName = strings.TrimSpace(vmName)
+	if vmName == "" {
+		return
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if ignored {
+		e.ignoredVMs[vmName] = true
+		for _, vm := range e.vms {
+			if vm.Name == vmName && vm.LogPath != "" {
+				e.tailer.Detach(vm.LogPath)
+				delete(e.vmsByPath, vm.LogPath)
+			}
+		}
+	} else {
+		delete(e.ignoredVMs, vmName)
+		for _, vm := range e.vms {
+			if vm.Name == vmName && vm.Net == "allowlist" && vm.LogPath != "" {
+				e.vmsByPath[vm.LogPath] = vm
+				_ = e.tailer.Attach(vm.LogPath)
+			}
+		}
+	}
+
 	e.persistLocked()
 	e.emitSnapshotLocked()
 }
@@ -425,20 +483,32 @@ func (e *Engine) emitSnapshotLocked() {
 	}
 	reqs, muted, ignored := e.snapshotDataLocked()
 
-	vmViews := make([]WatchedVMView, 0, len(e.vms))
+	allVMs := make([]VMView, 0, len(e.vms))
+	watchedVMs := make([]WatchedVMView, 0, len(e.vms))
 	for _, vm := range e.vms {
-		vmViews = append(vmViews, WatchedVMView{
+		isIgnored := e.ignoredVMs[vm.Name]
+		allVMs = append(allVMs, VMView{
 			Name:        vm.Name,
 			DisplayName: vm.DisplayName,
+			Net:         vm.Net,
 			Status:      vm.Status,
+			Ignored:     isIgnored,
 		})
+		if vm.Net == "allowlist" && !isIgnored && vm.LogPath != "" {
+			watchedVMs = append(watchedVMs, WatchedVMView{
+				Name:        vm.Name,
+				DisplayName: vm.DisplayName,
+				Status:      vm.Status,
+			})
+		}
 	}
 
 	snap := Snapshot{
 		Type:            "snapshot",
 		PendingCount:    len(reqs),
 		PendingRequests: reqs,
-		WatchedVMs:      vmViews,
+		VMs:             allVMs,
+		WatchedVMs:      watchedVMs,
 		Muted:           muted,
 		IgnoredVMs:      ignored,
 	}

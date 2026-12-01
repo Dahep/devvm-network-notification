@@ -17,6 +17,13 @@
   },
   "pending.allow": "Allow",
   "pending.mute": "Mute",
+  "vms.empty.title": "No VMs found",
+  "vms.empty.body": "Local devvm instances will appear here.",
+  "vms.state.watched": "Watched",
+  "vms.state.ignored": "Ignored",
+  "vms.notAllowlist": "Not on allowlist tier",
+  "vms.action.watch": "Watch",
+  "vms.action.ignore": "Ignore",
   "tab.placeholder.vms": "Watched VMs will be managed here.",
   "tab.placeholder.muted": "Muted targets will be managed here.",
   "tab.placeholder.allowed": "Allowed rules will be managed here."
