@@ -29,6 +29,7 @@ TabCardList {
     readonly property string vmStatus: modelData && modelData.status ? String(modelData.status) : ""
     readonly property bool isAllowlist: netTier === "allowlist"
     readonly property bool isIgnored: !!(modelData && modelData.ignored)
+    readonly property bool isRunning: vmStatus.toLowerCase() === "running"
 
     foreground: root.foreground
     contentHeight: rowContent.implicitHeight
@@ -42,8 +43,8 @@ TabCardList {
       Column {
         id: infoColumn
         anchors.left: parent.left
-        anchors.right: actionsRow.visible ? actionsRow.left : parent.right
-        anchors.rightMargin: actionsRow.visible ? Style.space(10) : 0
+        anchors.right: actionsRow.left
+        anchors.rightMargin: Style.space(10)
         anchors.verticalCenter: parent.verticalCenter
         spacing: Style.space(4)
 
@@ -127,12 +128,30 @@ TabCardList {
 
       Row {
         id: actionsRow
-        visible: rowCard.isAllowlist
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         spacing: Style.space(6)
 
         Button {
+          text: rowCard.isRunning ? root.tr("vms.action.stop") : root.tr("vms.action.start")
+          bordered: true
+          foreground: root.foreground
+          fontFamily: root.fontFamily
+          fontSize: Style.font.bodySmall
+          onClicked: {
+            if (!root.netService) return
+            if (rowCard.isRunning) {
+              if (typeof root.netService.stopVm === "function") {
+                root.netService.stopVm(rowCard.vmName)
+              }
+            } else if (typeof root.netService.startVm === "function") {
+              root.netService.startVm(rowCard.vmName)
+            }
+          }
+        }
+
+        Button {
+          visible: rowCard.isAllowlist
           text: rowCard.isIgnored ? root.tr("vms.action.watch") : root.tr("vms.action.ignore")
           bordered: true
           selected: !rowCard.isIgnored

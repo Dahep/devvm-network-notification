@@ -44,7 +44,7 @@ func NewDevvmDiscoverer(vmsDir string, run CommandRunner) *DevvmDiscoverer {
 }
 
 func defaultCommandRunner(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return runCommand(ctx, "", name, args...)
+	return runCommandTimeout(ctx, defaultCommandTimeout, "", name, args...)
 }
 
 // Discover lists all local devvms across all network tiers and resolves each VM's metadata and log path.

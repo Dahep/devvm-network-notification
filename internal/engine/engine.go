@@ -30,6 +30,15 @@ func WithAllowedRuleManager(m AllowedRuleManager) EngineOption {
 	}
 }
 
+// WithVMLifecycle sets the VMLifecycle used to start and stop devvms.
+func WithVMLifecycle(l VMLifecycle) EngineOption {
+	return func(e *Engine) {
+		if l != nil {
+			e.lifecycle = l
+		}
+	}
+}
+
 // WithStateStore sets the StateStore used for atomic persistence.
 func WithStateStore(s StateStore) EngineOption {
 	return func(e *Engine) {
@@ -60,36 +69,40 @@ type Engine struct {
 	notifier    Notifier
 	allower     Allower
 	ruleManager AllowedRuleManager
+	lifecycle   VMLifecycle
 	stateStore  StateStore
 	out         io.Writer
 	now         func() time.Time
 
-	mu           sync.Mutex
-	rulesMu      sync.Mutex
-	vmsByPath    map[string]VMInfo
-	vms          []VMInfo
-	tailer       *LogTailer
-	pending      map[string]*PendingRequest
-	muted        map[string]MutedEntry
-	ignoredVMs   map[string]bool
-	allowedRules []AllowedRule
-	lastEmitOk   bool
+	mu                sync.Mutex
+	rulesMu           sync.Mutex
+	vmsByPath         map[string]VMInfo
+	vms               []VMInfo
+	tailer            *LogTailer
+	pending           map[string]*PendingRequest
+	muted             map[string]MutedEntry
+	ignoredVMs        map[string]bool
+	allowedRules      []AllowedRule
+	lifecycleInFlight map[string]bool
+	lastEmitOk        bool
 }
 
 // NewEngine constructs an Engine with injected discovery, notification, and snapshot output.
 func NewEngine(discoverer VMDiscoverer, notifier Notifier, out io.Writer, opts ...EngineOption) *Engine {
 	e := &Engine{
-		discoverer:  discoverer,
-		notifier:    notifier,
-		allower:     NewDevvmAllower(nil),
-		ruleManager: NewDevvmRuleManager(nil),
-		out:         out,
-		now:         time.Now,
-		vmsByPath:   make(map[string]VMInfo),
-		tailer:      NewLogTailer(),
-		pending:     make(map[string]*PendingRequest),
-		muted:       make(map[string]MutedEntry),
-		ignoredVMs:  make(map[string]bool),
+		discoverer:        discoverer,
+		notifier:          notifier,
+		allower:           NewDevvmAllower(nil),
+		ruleManager:       NewDevvmRuleManager(nil),
+		lifecycle:         NewDevvmLifecycle(nil),
+		out:               out,
+		now:               time.Now,
+		vmsByPath:         make(map[string]VMInfo),
+		tailer:            NewLogTailer(),
+		pending:           make(map[string]*PendingRequest),
+		muted:             make(map[string]MutedEntry),
+		ignoredVMs:        make(map[string]bool),
+		lifecycleInFlight: make(map[string]bool),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -251,15 +264,42 @@ func (e *Engine) processVMs(ctx context.Context, vms []VMInfo) {
 
 // HandleCommandLine parses and executes a single NDJSON command from stdin.
 func (e *Engine) HandleCommandLine(ctx context.Context, line string) {
+	cmd, ok := parseCommandLine(line)
+	if !ok {
+		return
+	}
+	e.executeCommand(ctx, cmd)
+}
+
+// HandleCommandLineAsync handles a stdin command, running slow VM lifecycle
+// commands in the background so other commands are not blocked.
+func (e *Engine) HandleCommandLineAsync(ctx context.Context, line string) {
+	cmd, ok := parseCommandLine(line)
+	if !ok {
+		return
+	}
+	switch cmd.Cmd {
+	case "start_vm", "startVm", "stop_vm", "stopVm":
+		go e.executeCommand(ctx, cmd)
+	default:
+		e.executeCommand(ctx, cmd)
+	}
+}
+
+func parseCommandLine(line string) (stdinCommand, bool) {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" {
-		return
+		return stdinCommand{}, false
 	}
 	var cmd stdinCommand
 	if err := json.Unmarshal([]byte(trimmed), &cmd); err != nil {
 		fmt.Fprintf(os.Stderr, "invalid stdin command: %v\n", err)
-		return
+		return stdinCommand{}, false
 	}
+	return cmd, true
+}
+
+func (e *Engine) executeCommand(ctx context.Context, cmd stdinCommand) {
 	switch cmd.Cmd {
 	case "allow":
 		_ = e.Allow(ctx, cmd.VM, cmd.Target)
@@ -273,6 +313,10 @@ func (e *Engine) HandleCommandLine(ctx context.Context, line string) {
 		_ = e.RefreshAllowedRules(ctx)
 	case "set_vm_ignored", "setVmIgnored":
 		e.SetVMIgnored(cmd.VM, cmd.Ignored)
+	case "start_vm", "startVm":
+		_ = e.StartVM(ctx, cmd.VM)
+	case "stop_vm", "stopVm":
+		_ = e.StopVM(ctx, cmd.VM)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown stdin command: %q\n", cmd.Cmd)
 	}
@@ -313,6 +357,52 @@ func (e *Engine) Allow(ctx context.Context, vmName, target string) error {
 	e.mu.Lock()
 	e.emitSnapshotLocked()
 	e.mu.Unlock()
+	return nil
+}
+
+// StartVM starts a devvm in its project folder and refreshes discovered statuses.
+func (e *Engine) StartVM(ctx context.Context, vmName string) error {
+	return e.runVMLifecycle(ctx, vmName, e.lifecycle.Start, "Start")
+}
+
+// StopVM stops a devvm in its project folder and refreshes discovered statuses.
+func (e *Engine) StopVM(ctx context.Context, vmName string) error {
+	return e.runVMLifecycle(ctx, vmName, e.lifecycle.Stop, "Stop")
+}
+
+func (e *Engine) runVMLifecycle(ctx context.Context, vmName string, action func(context.Context, string) error, verb string) error {
+	vmName = strings.TrimSpace(vmName)
+	if vmName == "" {
+		return fmt.Errorf("vm lifecycle requires vm name")
+	}
+	e.mu.Lock()
+	if e.lifecycleInFlight[vmName] {
+		e.mu.Unlock()
+		return nil
+	}
+	e.lifecycleInFlight[vmName] = true
+	vmDir, displayName := e.resolveVMDirLocked(vmName)
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		delete(e.lifecycleInFlight, vmName)
+		e.mu.Unlock()
+	}()
+
+	var err error
+	if vmDir == "" {
+		err = fmt.Errorf("unknown VM directory for %s", vmName)
+	} else {
+		err = action(ctx, vmDir)
+	}
+	if err != nil {
+		e.notifyError(ctx, fmt.Sprintf("%s failed: %s", verb, displayName), fmt.Sprintf("Could not %s %s: %v", strings.ToLower(verb), displayName, err))
+		return err
+	}
+	if err := e.ReconcileVMs(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "reconcile vms: %v\n", err)
+		return err
+	}
 	return nil
 }
 

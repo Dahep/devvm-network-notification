@@ -24,11 +24,12 @@ func NewDevvmAllower(run DirCommandRunner) *DevvmAllower {
 	return &DevvmAllower{run: run}
 }
 
-func runCommand(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, defaultCommandTimeout)
+func runCommandTimeout(ctx context.Context, timeout time.Duration, dir, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = 2 * time.Second
 	if dir != "" {
 		cmd.Dir = dir
 	}
@@ -45,8 +46,14 @@ func runCommand(ctx context.Context, dir, name string, args ...string) ([]byte, 
 	return out, nil
 }
 
+func runCommandWithTimeout(timeout time.Duration) DirCommandRunner {
+	return func(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+		return runCommandTimeout(ctx, timeout, dir, name, args...)
+	}
+}
+
 func defaultDirCommandRunner(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
-	return runCommand(ctx, dir, name, args...)
+	return runCommandTimeout(ctx, defaultCommandTimeout, dir, name, args...)
 }
 
 func wrapCmdOutputErr(out []byte, err error) error {

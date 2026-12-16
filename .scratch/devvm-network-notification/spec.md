@@ -32,7 +32,7 @@ Build an Omarchy shell plugin (combining a background `service` and a `bar-widge
 18. As a developer, I want the bar widget to remain always visible — showing a quiet icon when zero Pending Requests exist and displaying the pending count with Omarchy's urgent accent when one or more are pending — so that I can always open the Management Panel even when the queue is empty.
 19. As a developer, I want clicking the bar widget to open a keyboard-navigable Management Panel with four tabs: **Pending**, **VMs**, **Muted**, and **Allowed**, so that I have one place to manage every aspect of VM network notifications.
 20. As a developer, I want the **Pending** tab to list every unacted Pending Request with its VM name, Target, hit count, last-seen time, and **Allow** / **Mute** buttons, so that I can act on notifications I missed or let expire.
-21. As a developer, I want the **VMs** tab to list all discovered VMs with their current network tier and a Watch/Ignore toggle on `allowlist`-tier VMs, so that I can see which VMs are monitored and opt out of specific ones.
+21. As a developer, I want the **VMs** tab to list all discovered VMs with their current network tier, a **Stop**/**Start** button that stops a running VM or launches a stopped one, and a Watch/Ignore toggle on `allowlist`-tier VMs, so that I can see which VMs are monitored, opt out of specific ones, and control their running state from the panel.
 22. As a developer, I want the **Muted** tab to list all muted `(VM, Target)` pairs with an **Unmute** button, so that I can re-enable notifications for a previously muted Target at any time.
 23. As a developer, I want the **Allowed** tab to list each VM's per-VM custom **Allowed Rules** (excluding built-in and shared-layer policies) with a **Remove** button that revokes the rule via `devvm network rm`, so that I can audit and clean up host access I granted to individual VMs.
 24. As a developer, I want untrusted text coming from network logs or VM metadata (such as malformed hostnames containing markup) to be rendered strictly as plain text and neutralized before passing into shared components or notifications, so that a compromised VM cannot inject rich text or shell commands into `omarchy-shell`.
@@ -75,7 +75,7 @@ Build an Omarchy shell plugin (combining a background `service` and a `bar-widge
 - Global (`-g`) allowlist or global mute rules across all VMs.
 - Writing `devvm network deny` rules or modifying `devvm` built-in/shared-layer policy files.
 - Narrowing allow rules by HTTP `--method`, `--path`, or wildcard `*.domain` patterns from the UI.
-- Managing VM lifecycle operations (starting, stopping, restarting, or deleting VMs) or switching a VM's network tier from the plugin.
+- Restarting or deleting VMs, or switching a VM's network tier from the plugin.
 - Filtering or inspecting allowed traffic history (only blocked traffic triggers alerts; allowed events are observed solely to auto-clear matching Pending Requests).
 - Publishing or packaging for the Omarchy Plugin Marketplace (can be added later once the plugin is built and validated locally).
 
@@ -84,3 +84,7 @@ Build an Omarchy shell plugin (combining a background `service` and a `bar-widge
 - Domain terminology is anchored in `CONTEXT.md` at the repository root.
 - Architectural trade-offs are recorded in `docs/adr/0001-plugin-local-mute.md` through `docs/adr/0005-go-sidecar-engine.md`.
 - Because `devvm` commands are folder-scoped (`devvm network allow`, `devvm network rm`, `devvm network --json`), the Go sidecar must execute them with the target VM's `dir` (from `vm.json` / `devvm ls --json`) as the process working directory and pass `--no-input` so `devvm` never blocks waiting for interactive prompts.
+
+## Comments
+
+- 2026-12-16: User requested buttons in the VMs tab that stop a running VM and launch a stopped one. This supersedes the previous start/stop lifecycle exclusion in Out of Scope and extends user story 21; restarting and deleting VMs, and switching network tier, remain out of scope.

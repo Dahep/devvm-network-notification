@@ -23,6 +23,8 @@
   "vms.notAllowlist": "Not on allowlist tier",
   "vms.action.watch": "Watch",
   "vms.action.ignore": "Ignore",
+  "vms.action.start": "Start",
+  "vms.action.stop": "Stop",
   "muted.empty.title": "No muted targets",
   "muted.empty.body": "Muted targets from watched VMs will appear here.",
   "muted.unmute": "Unmute",

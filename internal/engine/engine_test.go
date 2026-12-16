@@ -17,7 +17,7 @@ type stubDiscoverer struct {
 }
 
 func (s *stubDiscoverer) Discover(ctx context.Context) ([]VMInfo, error) {
-	return s.vms, s.err
+	return slices.Clone(s.vms), s.err
 }
 
 type notifyCall struct {
