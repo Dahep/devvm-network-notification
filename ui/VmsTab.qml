@@ -9,6 +9,8 @@ TabCardList {
   property var netService: null
   property var strings: null
 
+  readonly property bool sshConfigReady: !netService || netService.sshConfigReady !== false
+
   model: netService && Array.isArray(netService.vms) ? netService.vms : []
   emptyTitle: root.tr("vms.empty.title")
   emptyBody: root.tr("vms.empty.body")
@@ -30,6 +32,9 @@ TabCardList {
     readonly property bool isAllowlist: netTier === "allowlist"
     readonly property bool isIgnored: !!(modelData && modelData.ignored)
     readonly property bool isRunning: vmStatus.toLowerCase() === "running"
+    readonly property string lifecycleAction: modelData && modelData.lifecycleAction ? String(modelData.lifecycleAction) : ""
+    readonly property bool isLifecycleBusy: lifecycleAction === "starting" || lifecycleAction === "stopping"
+    readonly property bool startRequiresSshConfig: !isRunning && !isLifecycleBusy && !root.sshConfigReady
 
     foreground: root.foreground
     contentHeight: rowContent.implicitHeight
@@ -132,20 +137,47 @@ TabCardList {
         anchors.verticalCenter: parent.verticalCenter
         spacing: Style.space(6)
 
-        Button {
-          text: rowCard.isRunning ? root.tr("vms.action.stop") : root.tr("vms.action.start")
-          bordered: true
-          foreground: root.foreground
-          fontFamily: root.fontFamily
-          fontSize: Style.font.bodySmall
-          onClicked: {
-            if (!root.netService) return
-            if (rowCard.isRunning) {
-              if (typeof root.netService.stopVm === "function") {
-                root.netService.stopVm(rowCard.vmName)
+        Item {
+          id: lifecycleButtonWrap
+          implicitWidth: lifecycleButton.implicitWidth
+          implicitHeight: lifecycleButton.implicitHeight
+
+          Button {
+            id: lifecycleButton
+            enabled: !rowCard.isLifecycleBusy && !rowCard.startRequiresSshConfig
+            opacity: rowCard.startRequiresSshConfig ? 0.45 : (rowCard.isLifecycleBusy ? 0.65 : 1.0)
+            text: rowCard.lifecycleAction === "starting"
+              ? root.tr("vms.action.starting")
+              : (rowCard.lifecycleAction === "stopping"
+                ? root.tr("vms.action.stopping")
+                : (rowCard.isRunning ? root.tr("vms.action.stop") : root.tr("vms.action.start")))
+            bordered: true
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+            fontSize: Style.font.bodySmall
+            onClicked: {
+              if (!root.netService || rowCard.isLifecycleBusy || rowCard.startRequiresSshConfig) return
+              if (rowCard.isRunning) {
+                if (typeof root.netService.stopVm === "function") {
+                  root.netService.stopVm(rowCard.vmName)
+                }
+              } else if (typeof root.netService.startVm === "function") {
+                root.netService.startVm(rowCard.vmName)
               }
-            } else if (typeof root.netService.startVm === "function") {
-              root.netService.startVm(rowCard.vmName)
+            }
+          }
+
+          MouseArea {
+            id: sshHintHover
+            anchors.fill: parent
+            visible: rowCard.startRequiresSshConfig
+            hoverEnabled: true
+            acceptedButtons: Qt.NoButton
+
+            PanelToolTip {
+              visible: rowCard.startRequiresSshConfig && sshHintHover.containsMouse
+              text: root.tr("vms.start.sshConfigRequired")
+              fontFamily: root.fontFamily
             }
           }
         }

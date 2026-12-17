@@ -62,11 +62,12 @@ type AllowedRule struct {
 
 // VMView is the serialized view of a discovered devvm in a Snapshot.
 type VMView struct {
-	Name        string `json:"name"`
-	DisplayName string `json:"displayName"`
-	Net         string `json:"net"`
-	Status      string `json:"status"`
-	Ignored     bool   `json:"ignored"`
+	Name            string `json:"name"`
+	DisplayName     string `json:"displayName"`
+	Net             string `json:"net"`
+	Status          string `json:"status"`
+	Ignored         bool   `json:"ignored"`
+	LifecycleAction string `json:"lifecycleAction,omitempty"`
 }
 
 // Snapshot is emitted as NDJSON on stdout whenever engine state changes or on startup.
@@ -78,6 +79,7 @@ type Snapshot struct {
 	Muted           []MutedEntry     `json:"muted"`
 	IgnoredVMs      []string         `json:"ignoredVms"`
 	AllowedRules    []AllowedRule    `json:"allowedRules"`
+	SSHConfigReady  bool             `json:"sshConfigReady"`
 }
 
 // PersistedState is the on-disk schema for plugin-local state.
