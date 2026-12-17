@@ -1,8 +1,11 @@
 package engine
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -47,4 +50,53 @@ func (l *DevvmLifecycle) Start(ctx context.Context, vmDir string) error {
 // Stop stops the VM and its proxy.
 func (l *DevvmLifecycle) Stop(ctx context.Context, vmDir string) error {
 	return runDevvmLifecycleCmd(ctx, l.run, vmDir, "stop")
+}
+
+// DefaultSSHConfigReady reports whether ~/.ssh/config includes devvm's ssh_config.
+func DefaultSSHConfigReady() bool {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return false
+	}
+	return HasDevvmSSHConfigInclude(
+		filepath.Join(home, ".ssh", "config"),
+		filepath.Join(home, ".local", "share", "devvm", "ssh_config"),
+		home,
+	)
+}
+
+// HasDevvmSSHConfigInclude checks whether sshConfigPath contains an active
+// OpenSSH Include directive referencing devvmSSHConfigPath.
+func HasDevvmSSHConfigInclude(sshConfigPath, devvmSSHConfigPath, homeDir string) bool {
+	f, err := os.Open(sshConfigPath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+
+	want := filepath.Clean(devvmSSHConfigPath)
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 || !strings.EqualFold(fields[0], "include") {
+			continue
+		}
+		for _, tok := range fields[1:] {
+			if strings.HasPrefix(tok, "#") {
+				break
+			}
+			p := strings.Trim(tok, `"`)
+			if strings.HasPrefix(p, "~/") && homeDir != "" {
+				p = filepath.Join(homeDir, p[2:])
+			}
+			if filepath.Clean(p) == want {
+				return true
+			}
+		}
+	}
+	return false
 }

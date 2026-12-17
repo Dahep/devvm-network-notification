@@ -35,6 +35,9 @@ func runCommandTimeout(ctx context.Context, timeout time.Duration, dir, name str
 	}
 	out, err := cmd.Output()
 	if err != nil {
+		if errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+			return out, nil
+		}
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
 			if stderr := strings.TrimSpace(string(exitErr.Stderr)); stderr != "" {

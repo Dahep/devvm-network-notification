@@ -39,6 +39,15 @@ func WithVMLifecycle(l VMLifecycle) EngineOption {
 	}
 }
 
+// WithSSHConfigCheck overrides the check for whether ~/.ssh/config includes devvm's ssh_config.
+func WithSSHConfigCheck(fn func() bool) EngineOption {
+	return func(e *Engine) {
+		if fn != nil {
+			e.sshConfigCheck = fn
+		}
+	}
+}
+
 // WithStateStore sets the StateStore used for atomic persistence.
 func WithStateStore(s StateStore) EngineOption {
 	return func(e *Engine) {
@@ -65,17 +74,22 @@ type stdinCommand struct {
 // Engine coordinates VM discovery, log tailing, PendingRequest coalescing,
 // desktop notifications, action handling, state persistence, and NDJSON snapshot emission.
 type Engine struct {
-	discoverer  VMDiscoverer
-	notifier    Notifier
-	allower     Allower
-	ruleManager AllowedRuleManager
-	lifecycle   VMLifecycle
-	stateStore  StateStore
-	out         io.Writer
-	now         func() time.Time
+	discoverer     VMDiscoverer
+	notifier       Notifier
+	allower        Allower
+	ruleManager    AllowedRuleManager
+	lifecycle      VMLifecycle
+	stateStore     StateStore
+	out            io.Writer
+	now            func() time.Time
+	sshConfigCheck func() bool
 
 	mu                sync.Mutex
 	rulesMu           sync.Mutex
+	reconcileMu       sync.Mutex
+	asyncMu           sync.Mutex
+	asyncClosed       bool
+	asyncWG           sync.WaitGroup
 	vmsByPath         map[string]VMInfo
 	vms               []VMInfo
 	tailer            *LogTailer
@@ -83,7 +97,8 @@ type Engine struct {
 	muted             map[string]MutedEntry
 	ignoredVMs        map[string]bool
 	allowedRules      []AllowedRule
-	lifecycleInFlight map[string]bool
+	lifecycleInFlight map[string]string
+	sshConfigReady    bool
 	lastEmitOk        bool
 }
 
@@ -97,18 +112,20 @@ func NewEngine(discoverer VMDiscoverer, notifier Notifier, out io.Writer, opts .
 		lifecycle:         NewDevvmLifecycle(nil),
 		out:               out,
 		now:               time.Now,
+		sshConfigCheck:    DefaultSSHConfigReady,
 		vmsByPath:         make(map[string]VMInfo),
 		tailer:            NewLogTailer(),
 		pending:           make(map[string]*PendingRequest),
 		muted:             make(map[string]MutedEntry),
 		ignoredVMs:        make(map[string]bool),
-		lifecycleInFlight: make(map[string]bool),
+		lifecycleInFlight: make(map[string]string),
 	}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(e)
 		}
 	}
+	e.sshConfigReady = e.sshConfigCheck()
 	if e.stateStore != nil {
 		if err := e.loadState(); err != nil {
 			fmt.Fprintf(os.Stderr, "load state: %v\n", err)
@@ -160,10 +177,14 @@ func (e *Engine) loadState() error {
 // ReconcileVMs discovers all devvms, attaches tailers to non-ignored allowlist VMs,
 // detaches removed/non-allowlist/ignored VMs, and emits a snapshot if changed.
 func (e *Engine) ReconcileVMs(ctx context.Context) error {
+	e.reconcileMu.Lock()
+	defer e.reconcileMu.Unlock()
+
 	vms, err := e.discoverer.Discover(ctx)
 	if err != nil {
 		return err
 	}
+	sshReady := e.sshConfigCheck()
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -174,7 +195,8 @@ func (e *Engine) ReconcileVMs(ctx context.Context) error {
 	}
 
 	newByPath := make(map[string]VMInfo, len(vms))
-	changed := len(vms) != len(e.vms)
+	changed := len(vms) != len(e.vms) || sshReady != e.sshConfigReady
+	e.sshConfigReady = sshReady
 	for i, vm := range vms {
 		old, ok := oldByName[vm.Name]
 		if !ok || old.Status != vm.Status || old.DisplayName != vm.DisplayName || old.Folder != vm.Folder || old.Net != vm.Net || old.LogPath != vm.LogPath {
@@ -280,10 +302,29 @@ func (e *Engine) HandleCommandLineAsync(ctx context.Context, line string) {
 	}
 	switch cmd.Cmd {
 	case "start_vm", "startVm", "stop_vm", "stopVm":
-		go e.executeCommand(ctx, cmd)
+		e.asyncMu.Lock()
+		if e.asyncClosed {
+			e.asyncMu.Unlock()
+			return
+		}
+		e.asyncWG.Add(1)
+		e.asyncMu.Unlock()
+		go func() {
+			defer e.asyncWG.Done()
+			e.executeCommand(ctx, cmd)
+		}()
 	default:
 		e.executeCommand(ctx, cmd)
 	}
+}
+
+// Wait prevents new async commands from starting and blocks until all
+// background commands launched via HandleCommandLineAsync finish.
+func (e *Engine) Wait() {
+	e.asyncMu.Lock()
+	e.asyncClosed = true
+	e.asyncMu.Unlock()
+	e.asyncWG.Wait()
 }
 
 func parseCommandLine(line string) (stdinCommand, bool) {
@@ -362,40 +403,42 @@ func (e *Engine) Allow(ctx context.Context, vmName, target string) error {
 
 // StartVM starts a devvm in its project folder and refreshes discovered statuses.
 func (e *Engine) StartVM(ctx context.Context, vmName string) error {
-	return e.runVMLifecycle(ctx, vmName, e.lifecycle.Start, "Start")
+	return e.runVMLifecycle(ctx, vmName, e.lifecycle.Start, "Start", "starting")
 }
 
 // StopVM stops a devvm in its project folder and refreshes discovered statuses.
 func (e *Engine) StopVM(ctx context.Context, vmName string) error {
-	return e.runVMLifecycle(ctx, vmName, e.lifecycle.Stop, "Stop")
+	return e.runVMLifecycle(ctx, vmName, e.lifecycle.Stop, "Stop", "stopping")
 }
 
-func (e *Engine) runVMLifecycle(ctx context.Context, vmName string, action func(context.Context, string) error, verb string) error {
+func (e *Engine) runVMLifecycle(ctx context.Context, vmName string, action func(context.Context, string) error, verb, inFlightState string) error {
 	vmName = strings.TrimSpace(vmName)
 	if vmName == "" {
 		return fmt.Errorf("vm lifecycle requires vm name")
 	}
 	e.mu.Lock()
-	if e.lifecycleInFlight[vmName] {
+	if e.lifecycleInFlight[vmName] != "" {
 		e.mu.Unlock()
 		return nil
 	}
-	e.lifecycleInFlight[vmName] = true
 	vmDir, displayName := e.resolveVMDirLocked(vmName)
+	if vmDir == "" {
+		e.mu.Unlock()
+		err := fmt.Errorf("unknown VM directory for %s", vmName)
+		e.notifyError(ctx, fmt.Sprintf("%s failed: %s", verb, displayName), fmt.Sprintf("Could not %s %s: %v", strings.ToLower(verb), displayName, err))
+		return err
+	}
+	e.lifecycleInFlight[vmName] = inFlightState
+	e.emitSnapshotLocked()
 	e.mu.Unlock()
 	defer func() {
 		e.mu.Lock()
 		delete(e.lifecycleInFlight, vmName)
+		e.emitSnapshotLocked()
 		e.mu.Unlock()
 	}()
 
-	var err error
-	if vmDir == "" {
-		err = fmt.Errorf("unknown VM directory for %s", vmName)
-	} else {
-		err = action(ctx, vmDir)
-	}
-	if err != nil {
+	if err := action(ctx, vmDir); err != nil {
 		e.notifyError(ctx, fmt.Sprintf("%s failed: %s", verb, displayName), fmt.Sprintf("Could not %s %s: %v", strings.ToLower(verb), displayName, err))
 		return err
 	}
@@ -694,11 +737,12 @@ func (e *Engine) emitSnapshotLocked() {
 	allVMs := make([]VMView, 0, len(e.vms))
 	for _, vm := range e.vms {
 		allVMs = append(allVMs, VMView{
-			Name:        vm.Name,
-			DisplayName: vm.DisplayName,
-			Net:         vm.Net,
-			Status:      vm.Status,
-			Ignored:     e.ignoredVMs[vm.Name],
+			Name:            vm.Name,
+			DisplayName:     vm.DisplayName,
+			Net:             vm.Net,
+			Status:          vm.Status,
+			Ignored:         e.ignoredVMs[vm.Name],
+			LifecycleAction: e.lifecycleInFlight[vm.Name],
 		})
 	}
 
@@ -713,6 +757,7 @@ func (e *Engine) emitSnapshotLocked() {
 		Muted:           muted,
 		IgnoredVMs:      ignored,
 		AllowedRules:    allowed,
+		SSHConfigReady:  e.sshConfigReady,
 	}
 	data, err := json.Marshal(snap)
 	if err != nil {

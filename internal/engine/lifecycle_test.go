@@ -5,9 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 type lifecycleCall struct {
@@ -142,7 +146,8 @@ func TestEngineStartVMFailureNotifies(t *testing.T) {
 	}
 	lifecycle := &stubLifecycle{startErr: errors.New("boom")}
 	notifier := &errorNotifier{}
-	eng := NewEngine(disc, notifier, nil, WithVMLifecycle(lifecycle))
+	var out bytes.Buffer
+	eng := NewEngine(disc, notifier, &out, WithVMLifecycle(lifecycle))
 	ctx := context.Background()
 	if err := eng.ReconcileVMs(ctx); err != nil {
 		t.Fatalf("ReconcileVMs failed: %v", err)
@@ -158,9 +163,286 @@ func TestEngineStartVMFailureNotifies(t *testing.T) {
 	if !strings.Contains(msg, "Start failed: personal") || !strings.Contains(msg, "Could not start personal: boom") {
 		t.Fatalf("unexpected error notification: %q", msg)
 	}
+	if got := lastSnapshotVM(t, out.String(), "vm1"); got.LifecycleAction != "" {
+		t.Fatalf("expected lifecycleAction cleared after failure, got %+v", got)
+	}
+
+	// Failure must release the in-flight slot so a subsequent retry can run.
+	lifecycle.startErr = nil
+	if err := eng.StartVM(ctx, "vm1"); err != nil {
+		t.Fatalf("expected retry after failure to succeed, got: %v", err)
+	}
+	if len(lifecycle.calls) != 2 {
+		t.Fatalf("expected 2 start attempts, got %d", len(lifecycle.calls))
+	}
 }
 
-func lastSnapshotStatus(t *testing.T, ndjson, vmName string) string {
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+type syncDiscoverer struct {
+	mu  sync.Mutex
+	vms []VMInfo
+}
+
+func (s *syncDiscoverer) Discover(ctx context.Context) ([]VMInfo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.vms), nil
+}
+
+func (s *syncDiscoverer) setStatus(vmName, status string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.vms {
+		if s.vms[i].Name == vmName {
+			s.vms[i].Status = status
+		}
+	}
+}
+
+type blockingLifecycle struct {
+	mu          sync.Mutex
+	calls       []lifecycleCall
+	startGate   chan struct{}
+	stopGate    chan struct{}
+	startedVM1  chan struct{}
+	stoppedVM2  chan struct{}
+	onStartDone func(vmDir string)
+	onStopDone  func(vmDir string)
+}
+
+func (b *blockingLifecycle) Start(ctx context.Context, vmDir string) error {
+	b.mu.Lock()
+	b.calls = append(b.calls, lifecycleCall{dir: vmDir, args: []string{"start"}})
+	b.mu.Unlock()
+	if b.startedVM1 != nil {
+		select {
+		case b.startedVM1 <- struct{}{}:
+		default:
+		}
+	}
+	<-b.startGate
+	if b.onStartDone != nil {
+		b.onStartDone(vmDir)
+	}
+	return nil
+}
+
+func (b *blockingLifecycle) Stop(ctx context.Context, vmDir string) error {
+	b.mu.Lock()
+	b.calls = append(b.calls, lifecycleCall{dir: vmDir, args: []string{"stop"}})
+	b.mu.Unlock()
+	if b.stoppedVM2 != nil {
+		select {
+		case b.stoppedVM2 <- struct{}{}:
+		default:
+		}
+	}
+	<-b.stopGate
+	if b.onStopDone != nil {
+		b.onStopDone(vmDir)
+	}
+	return nil
+}
+
+func TestEngineHandleCommandLineAsyncDedupAndBusySnapshot(t *testing.T) {
+	disc := &syncDiscoverer{
+		vms: []VMInfo{
+			{Name: "vm1", DisplayName: "personal", Net: "allowlist", Folder: "/work/personal", Status: "Stopped"},
+			{Name: "vm2", DisplayName: "bridge", Net: "open", Folder: "/work/bridge", Status: "Running"},
+		},
+	}
+	lifecycle := &blockingLifecycle{
+		startGate:  make(chan struct{}),
+		stopGate:   make(chan struct{}),
+		startedVM1: make(chan struct{}, 1),
+		stoppedVM2: make(chan struct{}, 1),
+		onStartDone: func(vmDir string) {
+			if vmDir == "/work/personal" {
+				disc.setStatus("vm1", "Running")
+			}
+		},
+		onStopDone: func(vmDir string) {
+			if vmDir == "/work/bridge" {
+				disc.setStatus("vm2", "Stopped")
+			}
+		},
+	}
+	var out syncBuffer
+	eng := NewEngine(disc, &stubNotifier{}, &out, WithVMLifecycle(lifecycle))
+	ctx := context.Background()
+	if err := eng.ReconcileVMs(ctx); err != nil {
+		t.Fatalf("ReconcileVMs failed: %v", err)
+	}
+
+	eng.HandleCommandLineAsync(ctx, `{"cmd":"start_vm","vm":"vm1"}`)
+	select {
+	case <-lifecycle.startedVM1:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for vm1 start to begin")
+	}
+
+	// While vm1 is starting, snapshot must advertise lifecycleAction="starting".
+	if got := lastSnapshotVM(t, out.String(), "vm1"); got.LifecycleAction != "starting" {
+		t.Fatalf("expected vm1 lifecycleAction=starting while in flight, got %+v", got)
+	}
+
+	// Duplicate start/stop for the same VM must return immediately and be dropped while in flight.
+	if err := eng.StartVM(ctx, "vm1"); err != nil {
+		t.Fatalf("duplicate StartVM returned error: %v", err)
+	}
+	if err := eng.StopVM(ctx, "vm1"); err != nil {
+		t.Fatalf("duplicate StopVM returned error: %v", err)
+	}
+
+	// A lifecycle command for a different VM must run concurrently.
+	eng.HandleCommandLineAsync(ctx, `{"cmd":"stop_vm","vm":"vm2"}`)
+	select {
+	case <-lifecycle.stoppedVM2:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for vm2 stop to begin concurrently")
+	}
+	if got := lastSnapshotVM(t, out.String(), "vm2"); got.LifecycleAction != "stopping" {
+		t.Fatalf("expected vm2 lifecycleAction=stopping while in flight, got %+v", got)
+	}
+
+	// Non-lifecycle commands must not be blocked while lifecycle commands are in flight.
+	eng.HandleCommandLineAsync(ctx, `{"cmd":"set_vm_ignored","vm":"vm1","ignored":true}`)
+	if got := lastSnapshotVM(t, out.String(), "vm1"); !got.Ignored {
+		t.Fatalf("expected set_vm_ignored to apply while lifecycle is in flight, got %+v", got)
+	}
+
+	close(lifecycle.startGate)
+	close(lifecycle.stopGate)
+	eng.Wait()
+
+	lifecycle.mu.Lock()
+	gotCalls := slices.Clone(lifecycle.calls)
+	lifecycle.mu.Unlock()
+	if len(gotCalls) != 2 {
+		t.Fatalf("expected exactly 2 lifecycle calls (duplicates dropped), got %+v", gotCalls)
+	}
+
+	vm1 := lastSnapshotVM(t, out.String(), "vm1")
+	if vm1.Status != "Running" || vm1.LifecycleAction != "" {
+		t.Fatalf("expected vm1 Running with cleared lifecycleAction, got %+v", vm1)
+	}
+	vm2 := lastSnapshotVM(t, out.String(), "vm2")
+	if vm2.Status != "Stopped" || vm2.LifecycleAction != "" {
+		t.Fatalf("expected vm2 Stopped with cleared lifecycleAction, got %+v", vm2)
+	}
+}
+
+func TestRunCommandTimeoutAllowsWaitDelayOnCleanExit(t *testing.T) {
+	out, err := runCommandTimeout(context.Background(), 10*time.Second, "", "sh", "-c", "printf ok; sleep 3 &")
+	if err != nil {
+		t.Fatalf("expected clean exit with inherited pipe to succeed, got error: %v", err)
+	}
+	if string(out) != "ok" {
+		t.Fatalf("expected stdout %q, got %q", "ok", string(out))
+	}
+}
+
+func TestHasDevvmSSHConfigInclude(t *testing.T) {
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	devvmCfg := filepath.Join(home, ".local", "share", "devvm", "ssh_config")
+	sshCfg := filepath.Join(home, ".ssh", "config")
+	if err := os.MkdirAll(filepath.Dir(sshCfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if HasDevvmSSHConfigInclude(sshCfg, devvmCfg, home) {
+		t.Fatal("expected false when ~/.ssh/config does not exist")
+	}
+
+	cases := []struct {
+		name    string
+		content string
+		want    bool
+	}{
+		{
+			name:    "commented include",
+			content: "# Include " + devvmCfg + "\nHost *\n  AddKeysToAgent yes\n",
+			want:    false,
+		},
+		{
+			name:    "unrelated include",
+			content: "Include ~/.ssh/config.d/*\n",
+			want:    false,
+		},
+		{
+			name:    "exact absolute include",
+			content: "Include " + devvmCfg + "\n",
+			want:    true,
+		},
+		{
+			name:    "tilde include",
+			content: "include ~/.local/share/devvm/ssh_config\n",
+			want:    true,
+		},
+		{
+			name:    "quoted include with other token",
+			content: "Include ~/.ssh/other \"" + devvmCfg + "\"\n",
+			want:    true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(sshCfg, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := HasDevvmSSHConfigInclude(sshCfg, devvmCfg, home); got != tc.want {
+				t.Fatalf("HasDevvmSSHConfigInclude() = %v, want %v (content=%q)", got, tc.want, tc.content)
+			}
+		})
+	}
+}
+
+func TestEngineSnapshotTracksSSHConfigReadyTransition(t *testing.T) {
+	disc := &stubDiscoverer{
+		vms: []VMInfo{
+			{Name: "vm1", DisplayName: "personal", Net: "allowlist", Folder: "/work/personal", Status: "Stopped"},
+		},
+	}
+	ready := false
+	var out bytes.Buffer
+	eng := NewEngine(disc, &stubNotifier{}, &out, WithSSHConfigCheck(func() bool { return ready }))
+	ctx := context.Background()
+
+	if err := eng.ReconcileVMs(ctx); err != nil {
+		t.Fatalf("initial ReconcileVMs failed: %v", err)
+	}
+	if snap := lastSnapshotFromNDJSON(t, out.String()); snap.SSHConfigReady {
+		t.Fatalf("expected sshConfigReady=false initially, got %+v", snap)
+	}
+
+	ready = true
+	if err := eng.ReconcileVMs(ctx); err != nil {
+		t.Fatalf("second ReconcileVMs failed: %v", err)
+	}
+	if snap := lastSnapshotFromNDJSON(t, out.String()); !snap.SSHConfigReady {
+		t.Fatalf("expected sshConfigReady=true after transition, got %+v", snap)
+	}
+}
+
+func lastSnapshotFromNDJSON(t *testing.T, ndjson string) Snapshot {
 	t.Helper()
 	lines := strings.Split(strings.TrimSpace(ndjson), "\n")
 	if len(lines) == 0 {
@@ -170,11 +452,22 @@ func lastSnapshotStatus(t *testing.T, ndjson, vmName string) string {
 	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &snap); err != nil {
 		t.Fatalf("invalid snapshot: %v", err)
 	}
+	return snap
+}
+
+func lastSnapshotVM(t *testing.T, ndjson, vmName string) VMView {
+	t.Helper()
+	snap := lastSnapshotFromNDJSON(t, ndjson)
 	for _, vm := range snap.VMs {
 		if vm.Name == vmName {
-			return vm.Status
+			return vm
 		}
 	}
 	t.Fatalf("vm %q not found in snapshot: %+v", vmName, snap.VMs)
-	return ""
+	return VMView{}
+}
+
+func lastSnapshotStatus(t *testing.T, ndjson, vmName string) string {
+	t.Helper()
+	return lastSnapshotVM(t, ndjson, vmName).Status
 }

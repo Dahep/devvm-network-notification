@@ -35,6 +35,10 @@ func main() {
 	discoverer := engine.NewDevvmDiscoverer(vmsDir, nil)
 	notifier := engine.NewOmarchyNotifier(nil)
 	eng := engine.NewEngine(discoverer, notifier, os.Stdout, engine.WithStateStore(store))
+	defer func() {
+		cancel()
+		eng.Wait()
+	}()
 
 	go func() {
 		defer cancel()

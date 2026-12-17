@@ -14,6 +14,7 @@ Item {
   property var muted: []
   property var ignoredVMs: []
   property var allowedRules: []
+  property bool sshConfigReady: true
   property bool sidecarRunning: sidecar.running
 
   readonly property string localSidecarPath:
@@ -74,6 +75,7 @@ Item {
         root.muted = Array.isArray(msg.muted) ? msg.muted : []
         root.ignoredVMs = Array.isArray(msg.ignoredVms) ? msg.ignoredVMs : []
         root.allowedRules = Array.isArray(msg.allowedRules) ? msg.allowedRules : []
+        root.sshConfigReady = typeof msg.sshConfigReady === "boolean" ? msg.sshConfigReady : true
       }
     } catch (e) {
       console.warn("devvm-network: failed to parse sidecar snapshot:", e)
