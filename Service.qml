@@ -54,6 +54,14 @@ Item {
     return root.sendCommand({ cmd: "set_vm_ignored", vm: vmName, ignored: !!ignored })
   }
 
+  function startVm(vmName) {
+    return root.sendCommand({ cmd: "start_vm", vm: vmName })
+  }
+
+  function stopVm(vmName) {
+    return root.sendCommand({ cmd: "stop_vm", vm: vmName })
+  }
+
   function handleSnapshotLine(line) {
     var trimmed = line ? line.trim() : ""
     if (trimmed === "") return
@@ -89,6 +97,14 @@ Item {
 
     function setVmIgnored(vm: string, ignored: bool): string {
       return root.setVmIgnored(vm, ignored) ? "ok" : "error: sidecar not running"
+    }
+
+    function startVm(vm: string): string {
+      return root.startVm(vm) ? "ok" : "error: sidecar not running"
+    }
+
+    function stopVm(vm: string): string {
+      return root.stopVm(vm) ? "ok" : "error: sidecar not running"
     }
   }
 

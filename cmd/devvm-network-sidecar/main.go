@@ -43,7 +43,7 @@ func main() {
 			if ctx.Err() != nil {
 				return
 			}
-			eng.HandleCommandLine(ctx, scanner.Text())
+			eng.HandleCommandLineAsync(ctx, scanner.Text())
 		}
 		if err := scanner.Err(); err != nil && ctx.Err() == nil {
 			fmt.Fprintf(os.Stderr, "stdin reader: %v\n", err)
