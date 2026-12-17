@@ -75,7 +75,7 @@ BarWidget {
   implicitHeight: button.implicitHeight
 
   Commons.Translations {
-    id: strings
+    id: translations
     directory: Qt.resolvedUrl("i18n")
   }
 
@@ -89,8 +89,8 @@ BarWidget {
       : ""
     active: root.effectivePendingCount > 0
     tooltipText: root.effectivePendingCount > 0
-      ? strings.tn("tooltip.pending", root.effectivePendingCount).arg(Commons.I18n.formatNumber(root.effectivePendingCount))
-      : strings.t("tooltip.empty")
+      ? translations.tn("tooltip.pending", root.effectivePendingCount).arg(Commons.I18n.formatNumber(root.effectivePendingCount))
+      : translations.t("tooltip.empty")
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.LeftButton) {
         root.togglePanel()
@@ -144,12 +144,12 @@ BarWidget {
                 {
                   index: 0,
                   label: root.effectivePendingCount > 0
-                    ? strings.t("tab.pending") + " (" + Commons.I18n.formatNumber(root.effectivePendingCount) + ")"
-                    : strings.t("tab.pending")
+                    ? translations.t("tab.pending") + " (" + Commons.I18n.formatNumber(root.effectivePendingCount) + ")"
+                    : translations.t("tab.pending")
                 },
-                { index: 1, label: strings.t("tab.vms") },
-                { index: 2, label: strings.t("tab.muted") },
-                { index: 3, label: strings.t("tab.allowed") }
+                { index: 1, label: translations.t("tab.vms") },
+                { index: 2, label: translations.t("tab.muted") },
+                { index: 3, label: translations.t("tab.allowed") }
               ]
 
               Button {
@@ -182,7 +182,7 @@ BarWidget {
               visible: root.activeTab === 0
               width: parent.width
               netService: root.netService
-              strings: strings
+              strings: translations
               pendingRequests: root.effectivePendingRequests
               foreground: root.popupForeground
               fontFamily: root.contentFontFamily
@@ -193,7 +193,7 @@ BarWidget {
               visible: root.activeTab === 1
               width: parent.width
               netService: root.netService
-              strings: strings
+              strings: translations
               foreground: root.popupForeground
               fontFamily: root.contentFontFamily
             }
@@ -203,7 +203,7 @@ BarWidget {
               visible: root.activeTab === 2
               width: parent.width
               netService: root.netService
-              strings: strings
+              strings: translations
               foreground: root.popupForeground
               fontFamily: root.contentFontFamily
             }
@@ -213,7 +213,7 @@ BarWidget {
               visible: root.activeTab === 3
               width: parent.width
               netService: root.netService
-              strings: strings
+              strings: translations
               allowedRules: root.netService && Array.isArray(root.netService.allowedRules) ? root.netService.allowedRules : []
               foreground: root.popupForeground
               fontFamily: root.contentFontFamily

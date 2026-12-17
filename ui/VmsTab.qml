@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -64,13 +65,13 @@ TabCardList {
           font.bold: true
         }
 
-        Row {
+        RowLayout {
           width: parent.width
           spacing: Style.space(6)
 
           Rectangle {
             id: tierBadge
-            anchors.verticalCenter: parent.verticalCenter
+            Layout.alignment: Qt.AlignVCenter
             radius: Style.space(4)
             color: rowCard.isAllowlist
               ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.16)
@@ -97,7 +98,7 @@ TabCardList {
           }
 
           Text {
-            anchors.verticalCenter: parent.verticalCenter
+            Layout.alignment: Qt.AlignVCenter
             visible: rowCard.vmStatus !== ""
             textFormat: Text.PlainText
             text: rowCard.vmStatus
@@ -107,7 +108,7 @@ TabCardList {
           }
 
           Text {
-            anchors.verticalCenter: parent.verticalCenter
+            Layout.alignment: Qt.AlignVCenter
             visible: rowCard.vmStatus !== ""
             textFormat: Text.PlainText
             text: "·"
@@ -117,7 +118,9 @@ TabCardList {
           }
 
           Text {
-            anchors.verticalCenter: parent.verticalCenter
+            Layout.alignment: Qt.AlignVCenter
+            Layout.fillWidth: true
+            elide: Text.ElideRight
             textFormat: Text.PlainText
             text: rowCard.isAllowlist
               ? (rowCard.isIgnored ? root.tr("vms.state.ignored") : root.tr("vms.state.watched"))

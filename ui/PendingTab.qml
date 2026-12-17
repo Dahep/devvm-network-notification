@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -73,11 +74,12 @@ TabCardList {
           font.pixelSize: Style.font.bodySmall
         }
 
-        Row {
+        RowLayout {
           width: parent.width
           spacing: Style.space(6)
 
           Text {
+            Layout.alignment: Qt.AlignVCenter
             textFormat: Text.PlainText
             text: root.trn("pending.hits", rowCard.hits).arg(Commons.I18n.formatNumber(rowCard.hits))
             color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.65)
@@ -86,6 +88,7 @@ TabCardList {
           }
 
           Text {
+            Layout.alignment: Qt.AlignVCenter
             visible: rowCard.seenText !== ""
             textFormat: Text.PlainText
             text: "·"
@@ -95,6 +98,9 @@ TabCardList {
           }
 
           Text {
+            Layout.alignment: Qt.AlignVCenter
+            Layout.fillWidth: true
+            elide: Text.ElideRight
             visible: rowCard.seenText !== ""
             textFormat: Text.PlainText
             text: rowCard.seenText
